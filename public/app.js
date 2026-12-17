@@ -31,6 +31,10 @@
   let sessionRecommendation = null;
   let sessionRecommendationRequest = 0;
   let inspectedArea = null;
+  let mapAimEvents = [];
+  let mapAimSelection = null;
+  let mapAimFilter = 'all';
+  let showAllMapPaths = true;
   const el = {
     connection: $('connection'), libraryDescription: $('libraryDescription'), replayCount: $('replayCount'),
     listCount: $('listCount'), clientFolderLabel: $('clientFolderLabel'), folderState: $('folderState'),
@@ -40,6 +44,7 @@
     analysisTitle: $('analysisTitle'), confidenceTag: $('confidenceTag'), aimValue: $('aimValue'),
     aimCaption: $('aimCaption'), patternValue: $('patternValue'), patternCaption: $('patternCaption'), sampleCount: $('sampleCount'),
     aimDetailSub: $('aimDetailSub'), plotPoints: $('plotPoints'), plotNote: $('plotNote'),
+    mapAimPoints: $('mapAimPoints'), mapAimCount: $('mapAimCount'), mapAimSubtitle: $('mapAimSubtitle'), mapAimNote: $('mapAimNote'),
     insightText: $('insightText'), suggestionTitle: $('suggestionTitle'),
     suggestionText: $('suggestionText'), historyList: $('historyList'), historyCount: $('historyCount'), toast: $('toast')
   };
@@ -979,11 +984,12 @@
     el.patternValue.textContent = pattern;
     el.patternCaption.textContent = `Over ${over} · Under ${under} · Centered ${centered} · Entered ${enteredTargets} · No entry ${notEnteredTargets} · Side-offset flags ${missAim} · Uncertain ${uncertain}`;
     el.sampleCount.textContent = `${trajectorySamples} measured stops · ${targetCircles} target circles`;
-    el.aimDetailSub.textContent = 'Over/under follows the stop along its approach even when it misses the circle. Side-offset flags can overlap those counts. An amber outline marks a path that never entered the hit circle.';
+    el.aimDetailSub.textContent = 'Over/under describes the stop along its approach. Side-offset misses are separate; a short stop before the circle is still an undershoot.';
     const confidence = trajectorySamples;
     el.confidenceTag.className = `confidence-tag ${confidence >= 100 ? 'good' : confidence >= 20 ? '' : 'warn'}`;
     el.confidenceTag.innerHTML = `<i></i>${confidence >= 100 ? 'Pattern forming' : confidence >= 20 ? 'Early read' : confidence ? 'Small sample' : 'No measured trajectories'}`;
     drawPlots(events);
+    drawMapAimTrace(events, envelope.beatmap);
     const warning = warnings.filter(text => !/timing/i.test(text)).join(' ');
     const aimWords = pattern === 'Overaiming' ? 'The cursor passed the target and stopped beyond its center.' :
       pattern === 'Undershooting' ? 'The cursor stopped short of the target center.' :
@@ -1005,6 +1011,119 @@
     if (['centered','center','ontarget'].includes(label)) return 'centered';
     return 'uncertain';
   }
+  function drawMapAimTrace(events, beatmap = {}) {
+    el.mapAimPoints.replaceChildren();
+    mapAimEvents = [];
+    mapAimSelection = null;
+    showAllMapPaths = true;
+    $('toggleAllAimPaths').disabled = true;
+    $('mapSelectedNote').classList.add('hidden');
+    const measured = events.filter(event => {
+      const aim = event?.aim || {};
+      return aim.trajectory?.status === 'measured' && Number.isFinite(aim.target?.x) &&
+        Number.isFinite(aim.target?.y) && Number.isFinite(aim.stop?.x) && Number.isFinite(aim.stop?.y) &&
+        classifyTrajectory(event) !== 'uncertain';
+    });
+    const drawn = measured.length > 500
+      ? Array.from({length:500}, (_, index) => measured[Math.floor(index * measured.length / 500)])
+      : measured;
+    mapAimEvents = drawn;
+    const outcomes = measured.reduce((counts, event) => {
+      const kind = classifyTrajectory(event);
+      counts[kind] = (counts[kind] || 0) + 1;
+      if (event.aim.trajectory.lateralMiss === true) counts.sideMiss++;
+      return counts;
+    }, {over:0, under:0, centered:0, sideMiss:0});
+    el.mapAimCount.textContent = `${measured.length.toLocaleString()} stops`;
+    const mapName = [beatmap?.title, beatmap?.difficulty].filter(Boolean).join(' · ');
+    el.mapAimSubtitle.textContent = mapName ? `${mapName} · recorded cursor motion through each target` : 'Recorded cursor motion through each target.';
+    if (!measured.length) {
+      el.mapAimNote.textContent = 'No measured cursor stops on this replay. Older click-only plays need reinspection.';
+      return;
+    }
+    el.mapAimNote.textContent = `${measured.length.toLocaleString()} measured stops · ${outcomes.over} over · ${outcomes.under} under · ${outcomes.centered} centered · ${outcomes.sideMiss} side-offset misses.${measured.length > drawn.length ? ` Showing ${drawn.length} evenly sampled stops.` : ''}`;
+    const namespace = 'http://www.w3.org/2000/svg';
+    const make = (tag, attrs, label) => {
+      const node = document.createElementNS(namespace, tag);
+      Object.entries(attrs).forEach(([name, value]) => node.setAttribute(name, String(value)));
+      if (label) {
+        const title = document.createElementNS(namespace, 'title');
+        title.textContent = label;
+        node.appendChild(title);
+      }
+      return node;
+    };
+    const groupFragment = document.createDocumentFragment();
+    drawn.forEach((event, index) => {
+      const {aim} = event;
+      const kind = classifyTrajectory(event);
+      const missed = aim.trajectory.lateralMiss === true;
+      const entered = aim.trajectory.enteredCircle === true;
+      const target = aim.target, stop = aim.stop;
+      const outcomeLabel = kind === 'over' ? 'Overshoot' : kind === 'under' ? 'Undershoot' : 'Centered';
+      const circleNo = Number(event.objectIndex) + 1;
+      const description = `Note ${circleNo}: ${outcomeLabel}${missed ? ', side-offset miss' : entered ? ', path entered circle' : ', stopped before circle entry'}`;
+      const group = make('g', {class:`map-aim-point is-${kind}${missed ? ' map-trace-missed' : ''}`, 'data-aim-index':index, role:'button', tabindex:'0', 'aria-label':`${description}. Select to isolate this cursor path.`});
+      const approach = Array.isArray(aim.cursorPath) ? aim.cursorPath : [];
+      const landingTime = Number(aim.trajectory.landingTimeMs);
+      const before = approach.filter(point => Number.isFinite(point.x) && Number.isFinite(point.y) && (!Number.isFinite(point.timeMs) || point.timeMs <= landingTime));
+      const after = approach.filter(point => Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.timeMs) && point.timeMs >= landingTime);
+      const tracePath = (points, endPoint, arrow = false) => {
+        const coords = points.map(point => [point.x, point.y]);
+        if (endPoint && (!coords.length || Math.hypot(coords.at(-1)[0] - endPoint.x, coords.at(-1)[1] - endPoint.y) > 0.1)) coords.push([endPoint.x, endPoint.y]);
+        if (coords.length < 2) return;
+        const d = coords.map(([x,y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
+        group.appendChild(make('path', {d, class:`map-cursor-path ${arrow ? 'map-departure-path' : 'map-approach-path'}`, 'marker-end':'url(#cursorArrow)'}, arrow ? `${description}; cursor departs toward the next note` : `${description}; cursor approach`));
+      };
+      if (before.length) tracePath(before, stop, false);
+      else group.appendChild(make('path', {d:`M${target.x} ${target.y}L${stop.x} ${stop.y}`, class:'map-cursor-path map-approach-path'}, `${description}; cursor approach`));
+      if (after.length) tracePath([{x:stop.x,y:stop.y}, ...after], aim.exit, true);
+      else if (aim.exit && Number.isFinite(aim.exit.x) && Number.isFinite(aim.exit.y)) tracePath([{x:stop.x,y:stop.y}], aim.exit, true);
+      const radius = Number.isFinite(aim.target.radius) ? aim.target.radius : 12;
+      group.appendChild(make('circle', {cx:target.x, cy:target.y, r:radius + 7, class:'map-target-approach'}, `Note ${circleNo} approach circle`));
+      group.appendChild(make('circle', {cx:target.x, cy:target.y, r:radius, class:'map-target'}, `Note ${circleNo} hit circle`));
+      group.appendChild(make('circle', {cx:target.x, cy:target.y, r:radius * 0.78, class:'map-target-inner'}, `Note ${circleNo} inner circle`));
+      group.appendChild(make('circle', {cx:target.x, cy:target.y, r:radius * 0.13, class:'map-target-core'}, `Note ${circleNo} center`));
+      group.appendChild(make('circle', {cx:target.x, cy:target.y, r:2.7, class:'map-target-overview'}, `Note ${circleNo} target marker`));
+      const label = make('text', {x:target.x, y:target.y + radius * 0.34, class:'map-target-number', 'text-anchor':'middle'}, `Note ${circleNo}`);
+      label.textContent = String(circleNo);
+      group.appendChild(label);
+      group.appendChild(make('circle', {cx:stop.x, cy:stop.y, r:7, class:`map-cursor-halo ${missed ? 'is-missed' : ''}`}, `Cursor stop, ${outcomeLabel.toLowerCase()}`));
+      group.appendChild(make('circle', {cx:stop.x, cy:stop.y, r:2.2, class:'map-cursor-dot'}, `Cursor stop ${Number(aim.distanceRadii).toFixed(2)} circle radii from center`));
+      groupFragment.appendChild(group);
+    });
+    el.mapAimPoints.append(groupFragment);
+    $('toggleAllAimPaths').disabled = false;
+    applyMapAimSelection();
+  }
+  function applyMapAimSelection() {
+    $('mapAimSvg').closest('.map-aim-field').classList.toggle('show-all-traces', showAllMapPaths);
+    const showAllButton = $('toggleAllAimPaths');
+    showAllButton.textContent = showAllMapPaths ? 'Hide all paths' : 'Show all paths';
+    showAllButton.setAttribute('aria-pressed', String(showAllMapPaths));
+    el.mapAimPoints.querySelectorAll('.map-aim-point').forEach((group, index) => {
+      const event = mapAimEvents[index];
+      const kind = classifyTrajectory(event);
+      const missed = event?.aim?.trajectory?.lateralMiss === true;
+      const filterMatch = mapAimFilter === 'all' || (mapAimFilter === 'missed' ? missed : kind === mapAimFilter);
+      const selected = mapAimSelection === null || mapAimSelection === index;
+      group.classList.toggle('is-muted', !selected || !filterMatch);
+      group.classList.toggle('is-filtered', !filterMatch);
+      group.classList.toggle('is-selected', mapAimSelection === index);
+    });
+    const selected = mapAimSelection === null ? null : mapAimEvents[mapAimSelection];
+    const card = $('mapSelectedNote');
+    card.classList.toggle('hidden', !selected);
+    if (selected) {
+      const event = selected, aim = event.aim;
+      const kind = classifyTrajectory(event);
+      const label = kind === 'over' ? 'Overshoot' : kind === 'under' ? 'Undershoot' : 'Centered';
+      $('mapSelectedNoteTitle').textContent = `Note ${Number(event.objectIndex) + 1} · ${label}`;
+      const direction = kind === 'over' ? 'stopped long along its approach' : kind === 'under' ? 'stopped short along its approach' : 'stopped near the approach point';
+      const entry = aim.trajectory.lateralMiss === true ? 'side-offset miss' : aim.trajectory.enteredCircle === true ? 'path entered the circle' : 'stopped before entering the circle';
+      $('mapSelectedNoteDetails').textContent = `${Number(aim.distanceRadii).toFixed(2)} circle radii from center · ${direction} · ${entry} · stop (${Math.round(aim.stop.x)}, ${Math.round(aim.stop.y)})`;
+    }
+  }
   function drawPlots(events) {
     el.plotPoints.replaceChildren();
     const points = events.filter(event => {
@@ -1019,8 +1138,8 @@
     const hasDepartures = filtered.some(event => Number.isFinite(event.aim?.exit?.x) && Number.isFinite(event.aim?.exit?.y) &&
       Number.isFinite(event.aim?.stop?.x) && Number.isFinite(event.aim?.stop?.y));
     const departureNote = hasDepartures ? ' Short segments show the next movement direction.' : '';
-    const circleMissNote = filtered.some(event => event.aim?.trajectory?.enteredCircle === false)
-      ? ' Amber outline means the cursor path missed the circle; fill still shows over/under/centered.' : '';
+    const circleMissNote = filtered.some(event => event.aim?.trajectory?.lateralMiss === true)
+      ? ' Amber outline means a side-offset miss; fill still shows over/under/centered.' : '';
     el.plotNote.textContent = points.length > 300 ? `300 measured stops sampled.${departureNote}${circleMissNote} One ring equals one circle radius.` :
       points.length ? `Dots mark classified cursor stops.${departureNote}${circleMissNote} One ring equals one circle radius.` :
       'No classified stop points. Older click-only analyses need reinspection.';
@@ -1058,9 +1177,10 @@
       circle.setAttribute('cx', x);
       circle.setAttribute('cy', y);
       circle.setAttribute('r', i % 4 === 0 ? '2.7' : '2.1');
-      const missedCircle = aim.trajectory?.enteredCircle === false;
+      const missedCircle = aim.trajectory?.lateralMiss === true;
       circle.setAttribute('class', `plot-point plot-${outcome}${missedCircle ? ' plot-circle-miss' : ''}`);
-      circle.setAttribute('aria-label', `${outcome} landing, ${distance.toFixed(2)} circle radii from center${missedCircle ? '; path did not enter the hit circle' : '; path entered the hit circle'}`);
+      const circleEntry = aim.trajectory?.enteredCircle === true ? 'path entered the hit circle' : 'cursor stopped before entering the hit circle';
+      circle.setAttribute('aria-label', `${outcome} landing, ${distance.toFixed(2)} circle radii from center${missedCircle ? '; side-offset miss' : `; ${circleEntry}`}`);
       el.plotPoints.appendChild(circle);
     });
   }
@@ -1295,6 +1415,40 @@
   $('rescanButton').addEventListener('click', rescanLibrary);
   $('uiScaleDown').addEventListener('click', () => applyUiScale(uiScale - 0.1));
   $('uiScaleUp').addEventListener('click', () => applyUiScale(uiScale + 0.1));
+  $('mapAimFilters').addEventListener('click', event => {
+    const button = event.target.closest('button[data-aim-filter]');
+    if (!button) return;
+    mapAimFilter = button.dataset.aimFilter;
+    mapAimSelection = null;
+    $('mapSelectedNote').classList.add('hidden');
+    $('mapAimFilters').querySelectorAll('button[data-aim-filter]').forEach(item => {
+      const active = item === button;
+      item.classList.toggle('active', active);
+      item.setAttribute('aria-pressed', String(active));
+    });
+    applyMapAimSelection();
+  });
+  $('toggleAllAimPaths').addEventListener('click', () => {
+    showAllMapPaths = !showAllMapPaths;
+    mapAimSelection = null;
+    $('mapSelectedNote').classList.add('hidden');
+    applyMapAimSelection();
+  });
+  $('mapAimPoints').addEventListener('click', event => {
+    const point = event.target.closest('[data-aim-index]');
+    if (!point) return;
+    mapAimSelection = Number(point.dataset.aimIndex);
+    applyMapAimSelection();
+  });
+  $('mapAimPoints').addEventListener('keydown', event => {
+    if (!['Enter',' '].includes(event.key)) return;
+    const point = event.target.closest('[data-aim-index]');
+    if (!point) return;
+    event.preventDefault();
+    mapAimSelection = Number(point.dataset.aimIndex);
+    applyMapAimSelection();
+  });
+  $('clearMapNoteSelection').addEventListener('click', () => { mapAimSelection = null; applyMapAimSelection(); });
   el.saveAreaButton.addEventListener('click', saveArea);
   $('deleteAreaPreset').addEventListener('click', deleteAreaPreset);
   $('pathButton').addEventListener('click', () => setFolder(state.client));

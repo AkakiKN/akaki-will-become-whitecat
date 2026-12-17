@@ -4,7 +4,7 @@ Orbit reviews osu!standard replays from **osu!stable** and **osu!lazer**. Replay
 
 ## Start Orbit
 
-1. Download `Orbit-Aim-Coach-Setup-0.2.0-x64.exe` from [GitHub Releases](https://github.com/AkakiKN/orbit-aim-coach/releases).
+1. Download `Orbit-Aim-Coach-Setup-0.2.1-x64.exe` from [GitHub Releases](https://github.com/AkakiKN/orbit-aim-coach/releases).
 2. Run the installer and open **Orbit Aim Coach** from the Start menu or desktop.
 
 The installer targets 64-bit Windows 10 and 11. Orbit includes its runtime and opens in its own window. The installer is unsigned, so Windows may show an unrecognized publisher prompt.

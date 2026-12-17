@@ -231,3 +231,102 @@ body{overflow-x:hidden}
 .delete-profile-button:disabled {opacity:.5;cursor:not-allowed}
 .dot-lateral-miss {background:transparent;border:2px solid #f1c58d}
 .plot-point.plot-circle-miss {stroke:#f1c58d;stroke-width:2.2}
+.map-aim-card {margin-top:10px;padding:12px;border:1px solid #2c2d34;border-radius:9px;background:linear-gradient(145deg,#191a20,#16171c)}
+.map-aim-legend {display:flex;flex-wrap:wrap;gap:12px;margin:12px 0 9px;color:#a6a6af;font-size:9px}
+.map-aim-legend span {display:flex;align-items:center;gap:6px}
+.map-legend-dot {display:inline-block;width:8px;height:8px;border-radius:50%;background:#aaa}
+.map-legend-dot.over {background:#ff7995;box-shadow:0 0 9px #ff799566}
+.map-legend-dot.under {background:#92aaff;box-shadow:0 0 9px #92aaff66}
+.map-legend-dot.centered {background:#9ad9bf}
+.map-legend-dot.side {background:transparent;border:2px solid #f1c58d}
+.map-aim-field {position:relative;width:min(100%,760px);margin:0 auto;aspect-ratio:4/3;max-height:570px;overflow:hidden;border:1px solid #34353e;border-radius:9px;background-color:#121318;background-image:radial-gradient(ellipse at 50% 45%,#20212a 0%,#15161b 72%);box-shadow:inset 0 0 45px #090a0d66}
+.map-aim-field:before {content:"";position:absolute;inset:7px;border:1px solid #ffffff0b;border-radius:6px;pointer-events:none;z-index:1}
+.map-aim-field svg {display:block;width:100%;height:100%}
+.map-grid {fill:none;stroke:#ffffff0b;stroke-width:1;vector-effect:non-scaling-stroke}
+.map-axis-label {position:absolute;bottom:8px;color:#777984;font-size:8px;letter-spacing:.8px;font-weight:700;pointer-events:none}
+.map-axis-left {left:10px}.map-axis-right {right:10px;color:#9b8990}
+.map-aim-footnote {margin:9px 1px 0;color:#96969f;font-size:9px;line-height:1.55}
+.map-trace {fill:none;stroke-width:1.25;stroke-opacity:.55;vector-effect:non-scaling-stroke}
+.map-trace-over {stroke:#ff7995}.map-trace-under {stroke:#92aaff}.map-trace-centered {stroke:#9ad9bf;stroke-opacity:.3}
+.map-trace-missed {stroke-dasharray:3 2;stroke-opacity:.88}
+.map-note-ring {fill:#16171d;stroke:#dddce5;stroke-opacity:.66;stroke-width:1.2;vector-effect:non-scaling-stroke}
+.map-stop-dot {stroke:#14151a;stroke-width:1;vector-effect:non-scaling-stroke}
+.map-stop-dot.map-trace-over {fill:#ff7995}.map-stop-dot.map-trace-under {fill:#92aaff}.map-stop-dot.map-trace-centered {fill:#9ad9bf}
+.map-stop-dot.map-trace-missed {stroke:#f1c58d;stroke-width:1.8}
+.map-aim-field g circle,.map-aim-field g line {transition:opacity .15s,stroke-width .15s}
+.map-aim-field g circle:hover {stroke:#fff;stroke-width:2.4;filter:drop-shadow(0 0 4px #fff9)}
+.map-aim-tools {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:10px 0;color:#888994;font-size:9px}
+.map-aim-filters {display:flex;gap:5px;flex-wrap:wrap}
+.map-aim-filters button {min-height:28px;padding:4px 9px;border:1px solid #34353d;border-radius:6px;background:#1a1b21;color:#b5b5be;font-size:9px;cursor:pointer}
+.map-aim-filters button:hover {border-color:#686973;color:#fff}
+.map-aim-filters button.active {border-color:#99536a;background:#34232b;color:#ffe1e8}
+.map-aim-point {cursor:pointer;outline:none;transition:opacity .15s,filter .15s}
+.map-aim-point.is-muted {opacity:.08;pointer-events:none}
+.map-aim-point.is-filtered {display:none}
+.map-aim-point.is-selected {filter:drop-shadow(0 0 4px #fff8)}
+.map-aim-point:focus-visible {filter:drop-shadow(0 0 6px #fff)}
+.map-cursor-path {fill:none;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.map-aim-point.is-over .map-approach-path {stroke:#ff7896;stroke-opacity:.75}
+.map-aim-point.is-under .map-approach-path {stroke:#91aaff;stroke-opacity:.76}
+.map-aim-point.is-centered .map-approach-path {stroke:#9ad9bf;stroke-opacity:.55}
+.map-departure-path {stroke:#f2eff6;stroke-width:1.8;stroke-opacity:.85;stroke-dasharray:3 2}
+.map-trace-missed .map-approach-path {stroke-dasharray:3 2;stroke-opacity:1}
+.map-target-approach {fill:none;stroke:#e6c1cb;stroke-opacity:.28;stroke-width:1;vector-effect:non-scaling-stroke}
+.map-target {fill:#25242c;stroke:#f1eef5;stroke-width:1.35;vector-effect:non-scaling-stroke}
+.map-aim-point.is-over .map-target {stroke:#ff9caf}
+.map-aim-point.is-under .map-target {stroke:#a8b8ff}
+.map-aim-point.is-centered .map-target {stroke:#a8e7ce}
+.map-target-inner {fill:#1a1a21;stroke:#ffffff22;stroke-width:.7;vector-effect:non-scaling-stroke}
+.map-target-core {fill:#eeeaf3;opacity:.9}
+.map-target-number {fill:#fff;font-size:7px;font-family:Inter,system-ui,sans-serif;font-weight:700;pointer-events:none}
+.map-cursor-halo {fill:#17181e;stroke:#f2f0f7;stroke-width:1.5;vector-effect:non-scaling-stroke}
+.map-cursor-halo.is-missed {stroke:#f1c58d;stroke-width:2.3}
+.map-cursor-dot {fill:#fff;stroke:#1a1b20;stroke-width:1;vector-effect:non-scaling-stroke}
+.map-selected-note {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:9px 0;padding:10px 11px;border:1px solid #4b3b44;border-radius:7px;background:#211e25}
+.map-selected-note-status {display:grid;gap:4px}.map-selected-note-status strong {font-size:10px}.map-selected-note-status span {font-size:9px;color:#b0afb8}
+.map-note-clear {flex:none;min-height:30px;padding:5px 9px;border:1px solid #48434c;border-radius:6px;background:#2a2930;color:#efedf3;font-size:9px;cursor:pointer}
+.map-show-paths {min-height:28px;padding:4px 10px;border:1px solid #45424b;border-radius:6px;background:#201f25;color:#d0ced7;font-size:9px;cursor:pointer;white-space:nowrap}
+.map-show-paths:hover:not(:disabled) {border-color:#9c6174;color:#fff}
+.map-show-paths:disabled {opacity:.45;cursor:default}
+/* Keep the map readable at a glance. Full hit-circle geometry and trails
+   expand only for an isolated note or when the user explicitly asks for all. */
+.map-cursor-path {opacity:0;pointer-events:none}
+.map-target-approach,.map-target,.map-target-inner,.map-target-core,.map-target-number {opacity:0;pointer-events:none}
+.map-target-overview {fill:#e9e7ef;stroke:#13141a;stroke-width:1.2;vector-effect:non-scaling-stroke}
+.map-aim-point.is-over .map-target-overview {fill:#ff7995}
+.map-aim-point.is-under .map-target-overview {fill:#92aaff}
+.map-aim-point.is-centered .map-target-overview {fill:#9ad9bf}
+.map-aim-point.is-over .map-cursor-halo {stroke:#ff7995;fill:#ff79951e}
+.map-aim-point.is-under .map-cursor-halo {stroke:#92aaff;fill:#92aaff1e}
+.map-aim-point.is-centered .map-cursor-halo {stroke:#9ad9bf;fill:#9ad9bf1e}
+.map-aim-point.is-selected .map-cursor-path,.map-aim-point.is-selected .map-target-approach,
+.map-aim-point.is-selected .map-target,.map-aim-point.is-selected .map-target-inner,
+.map-aim-point.is-selected .map-target-core,.map-aim-point.is-selected .map-target-number,
+.map-aim-field.show-all-traces .map-cursor-path,.map-aim-field.show-all-traces .map-target-approach,
+.map-aim-field.show-all-traces .map-target,.map-aim-field.show-all-traces .map-target-inner,
+.map-aim-field.show-all-traces .map-target-core,.map-aim-field.show-all-traces .map-target-number {opacity:1}
+.map-aim-point.is-selected .map-target-overview,.map-aim-field.show-all-traces .map-target-overview {opacity:0}
+.map-aim-point.is-selected .map-cursor-path,.map-aim-field.show-all-traces .map-cursor-path {pointer-events:stroke}
+.map-aim-field.show-all-traces .map-aim-point:not(.is-muted) .map-target-number {opacity:.82}
+.map-aim-field.show-all-traces .map-target-approach {opacity:.22}
+.map-aim-point.is-selected .map-target-approach {opacity:.45}
+/* Aim first: the all-play view is a light trajectory overlay with tiny
+   endpoints. Full osu hit circles are reserved for the selected note. */
+.map-aim-point .map-target-overview {opacity:1}
+.map-aim-field.show-all-traces .map-target-approach,
+.map-aim-field.show-all-traces .map-aim-point:not(.is-selected) .map-target,
+.map-aim-field.show-all-traces .map-aim-point:not(.is-selected) .map-target-inner,
+.map-aim-field.show-all-traces .map-aim-point:not(.is-selected) .map-target-core,
+.map-aim-field.show-all-traces .map-aim-point:not(.is-selected) .map-target-number {opacity:0}
+.map-aim-field.show-all-traces .map-aim-point:not(.is-selected) .map-target-overview {opacity:1}
+.map-aim-point.is-selected .map-target-approach {opacity:.32}
+.map-aim-point.is-selected .map-target,.map-aim-point.is-selected .map-target-inner,
+.map-aim-point.is-selected .map-target-core,.map-aim-point.is-selected .map-target-number {opacity:1}
+.map-aim-point.is-selected .map-target-overview {opacity:0}
+.map-cursor-path {stroke-width:1.05;stroke-opacity:.56}
+.map-departure-path {stroke:#d9d8e1;stroke-width:1.2;stroke-opacity:.7;stroke-dasharray:2 2}
+.map-cursor-halo {opacity:0}
+.map-aim-point.is-selected .map-cursor-halo {opacity:1}
+.map-aim-point.is-over .map-cursor-dot {fill:#ff7995}
+.map-aim-point.is-under .map-cursor-dot {fill:#92aaff}
+.map-aim-point.is-centered .map-cursor-dot {fill:#9ad9bf}

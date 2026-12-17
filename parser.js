@@ -671,8 +671,21 @@ function classifyAim(frames, object, nextObject, radius) {
   // Screen coordinates increase downward. Positive signed cross-track means
   // the landing is clockwise/right of the approach axis in screen space.
   const signedCrossTrackScreenYDownRadii = (axis.x * dy - axis.y * dx) / radius;
+  // Keep the observed cursor frames from approach through the first departure
+  // movement so the UI can draw the real path, not a straight-line guess.
+  const traceStart = Math.max(0, Math.min(landingResult.path.length - 1, approachStart - landingResult.firstIndex));
+  const traceEnd = Math.max(traceStart, Math.min(landingResult.path.length - 1, landingResult.departureEnd));
+  const traceFrames = landingResult.path.slice(traceStart, traceEnd + 1);
+  const maxTracePoints = 36;
+  const cursorPath = traceFrames.length > maxTracePoints
+    ? Array.from({length:maxTracePoints}, (_, index) => {
+      const frame = traceFrames[Math.round(index * (traceFrames.length - 1) / (maxTracePoints - 1))];
+      return {x:frame.x,y:frame.y,timeMs:frame.timeMs};
+    })
+    : traceFrames.map(frame => ({x:frame.x,y:frame.y,timeMs:frame.timeMs}));
   return {
-    dx, dy, distancePx, distanceRadii:distancePx / radius, stop:{x:landing.x,y:landing.y}, exit:landingResult.exit, target:{x:target.x,y:target.y},
+    dx, dy, distancePx, distanceRadii:distancePx / radius, stop:{x:landing.x,y:landing.y}, exit:landingResult.exit, target:{x:target.x,y:target.y,radius},
+    cursorPath,
     aimClass, signedLandingErrorRadii,
     trajectory:{
       status:'measured', aimClass, signedLandingErrorRadii, signedLandingErrorPx,

@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101114">
+  <link rel="icon" type="image/png" href="/orbit-icon.png">
   <title>Orbit — osu! replay lab</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
@@ -159,8 +160,23 @@
                   <div class="result-detail-head"><div><strong>Cursor landing signature</strong><span id="aimDetailSub">Each dot is the measured cursor stop relative to its target.</span></div><span class="sample-count" id="sampleCount">0 trajectories</span></div>
                   <div class="signature-view">
                     <div class="signature-plot" role="img" aria-label="Measured cursor stop position relative to each target circle. One ring equals one circle radius."><svg viewBox="0 0 220 140" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><path class="plot-crosshair" d="M0 70H220 M110 0V140"></path><circle class="plot-radius" cx="110" cy="70" r="40"></circle><g id="plotPoints"></g><circle cx="110" cy="70" r="1.5" fill="#fff"></circle></svg></div>
-                    <div class="signature-legend"><span><i class="legend-dot dot-over"></i> Overshoot</span><span><i class="legend-dot dot-under"></i> Undershoot</span><span><i class="legend-dot dot-lateral-miss"></i> Path missed circle (over/under color stays)</span><span><i class="legend-dot dot-centered"></i> Centered</span><span><i class="legend-dot dot-uncertain"></i> Uncertain (not plotted)</span><small id="plotNote"></small></div>
+                    <div class="signature-legend"><span><i class="legend-dot dot-over"></i> Overshoot</span><span><i class="legend-dot dot-under"></i> Undershoot</span><span><i class="legend-dot dot-lateral-miss"></i> Side-offset miss (over/under still applies)</span><span><i class="legend-dot dot-centered"></i> Centered</span><span><i class="legend-dot dot-uncertain"></i> Uncertain (not plotted)</span><small id="plotNote"></small></div>
                   </div>
+                </div>
+                <div class="map-aim-card">
+                  <div class="result-detail-head"><div><strong>Aim trace across this map</strong><span id="mapAimSubtitle">Each line runs from a note to where your cursor stopped.</span></div><span class="sample-count" id="mapAimCount">0 stops</span></div>
+                  <div class="map-aim-legend"><span><i class="map-legend-dot over"></i>Overshoot</span><span><i class="map-legend-dot under"></i>Undershoot</span><span><i class="map-legend-dot centered"></i>Centered</span><span><i class="map-legend-dot side"></i>Side-offset miss</span></div>
+                  <div class="map-aim-tools"><div id="mapAimFilters" class="map-aim-filters" role="group" aria-label="Filter aim traces"><button type="button" class="active" data-aim-filter="all" aria-pressed="true">All</button><button type="button" data-aim-filter="over" aria-pressed="false">Overaim</button><button type="button" data-aim-filter="under" aria-pressed="false">Underaim</button><button type="button" data-aim-filter="centered" aria-pressed="false">Centered</button><button type="button" data-aim-filter="missed" aria-pressed="false">Side miss</button></div><button id="toggleAllAimPaths" class="map-show-paths" type="button" aria-pressed="false">Show all paths</button></div>
+                  <p class="map-aim-footnote" id="mapAimSelectionHint">Click a target or cursor stop to isolate that note.</p>
+                  <div class="map-aim-field" role="group" aria-label="Target positions and cursor stops for this replay" aria-describedby="mapAimSelectionHint"><svg id="mapAimSvg" viewBox="0 0 512 384" preserveAspectRatio="xMidYMid meet"><defs><linearGradient id="mapGlow" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff6a8e" stop-opacity=".07"/><stop offset="1" stop-color="#8199ff" stop-opacity=".025"/></linearGradient><marker id="cursorArrow" markerWidth="7" markerHeight="7" refX="5.6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L7 3.5L0 7Z" fill="#f1f0f5"/></marker></defs><rect x="0" y="0" width="512" height="384" rx="8" fill="url(#mapGlow)" aria-hidden="true"/><path class="map-grid" d="M64 0V384M128 0V384M192 0V384M256 0V384M320 0V384M384 0V384M448 0V384M0 48H512M0 96H512M0 144H512M0 192H512M0 240H512M0 288H512M0 336H512" aria-hidden="true"/><g id="mapAimPoints"></g></svg><span class="map-axis-label map-axis-left">PLAYFIELD · 512 × 384</span><span class="map-axis-label map-axis-right">CURSOR APPROACH → STOP → DEPARTURE</span></div>
+                  <div class="map-selected-note hidden" id="mapSelectedNote">
+                    <div class="map-selected-note-status" role="status" aria-atomic="true">
+                      <strong id="mapSelectedNoteTitle"></strong>
+                      <span id="mapSelectedNoteDetails"></span>
+                    </div>
+                    <button type="button" class="map-note-clear" id="clearMapNoteSelection">Show all notes</button>
+                  </div>
+                  <p class="map-aim-footnote" id="mapAimNote">Select a replay to see its map wide aim pattern.</p>
                 </div>
                 <div class="insight-callout" id="insightCallout"><span class="insight-spark">✦</span><div><strong>Reading your results</strong><span id="insightText">Trajectory classification uses cursor movement and where it stops. Keypress timing only helps match replay events to notes.</span></div></div>
               </div>

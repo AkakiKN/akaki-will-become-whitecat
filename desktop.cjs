@@ -32,6 +32,7 @@ async function showWindow() {
     minWidth: 720,
     minHeight: 540,
     title: 'Starting Orbit…',
+    icon: path.join(__dirname, 'assets', 'orbit-icon.ico'),
     backgroundColor: '#101114',
     webPreferences: {
       session: orbitSession,

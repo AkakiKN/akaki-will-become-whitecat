@@ -902,13 +902,45 @@ function makeRecommendation(history) {
   if (!candidates.length) {
     const trial = suggestAreaTrial(relevant);
     if (trial) return withRotationHint({...trial, evidence});
+    const trialGroups = new Map();
+    for (const row of relevant) {
+      const playerKey = String(row.playerName || '').trim().toLowerCase();
+      if (!playerKey || playerKey === 'unknown player') continue;
+      const key = JSON.stringify([playerKey, row.client, row.modKey, row.areaKey]);
+      if (!trialGroups.has(key)) trialGroups.set(key, []);
+      trialGroups.get(key).push(row);
+    }
+    let bestGroup = {plays:0, directional:0, directionalStops:0, agreement:0, overShare:0};
+    for (const rows of trialGroups.values()) {
+      const directional = rows.filter(row => Number.isFinite(row.overshoots) && Number.isFinite(row.undershoots) &&
+        Number.isFinite(row.medianSignedLandingErrorRadii) && row.trajectorySamples >= 5 &&
+        row.trajectoryCoverage >= 0.4 && row.overshoots + row.undershoots >= 5);
+      const directionalStops = directional.reduce((sum,row) => sum + row.overshoots + row.undershoots, 0);
+      const overShare = median(directional.map(row => row.overshoots / (row.overshoots + row.undershoots)));
+      const over = Number.isFinite(overShare) && overShare > 0.5;
+      const agreement = directional.length
+        ? directional.filter(row => over ? row.overshoots > row.undershoots : row.undershoots > row.overshoots).length / directional.length
+        : 0;
+      const candidate = {plays:rows.length, directional:directional.length, directionalStops, agreement, overShare:Number.isFinite(overShare) ? overShare : 0};
+      if (candidate.directionalStops > bestGroup.directionalStops ||
+          (candidate.directionalStops === bestGroup.directionalStops && candidate.directional > bestGroup.directional)) bestGroup = candidate;
+    }
+    const consistentShare = Math.max(bestGroup.overShare, 1 - bestGroup.overShare);
+    const trialReason = bestGroup.directional < 3
+      ? `Only ${bestGroup.directional} plays in the largest matching player, client, mod set, and area group have enough classified over/under stops; 3 are needed. Different maps can count together.`
+      : bestGroup.directionalStops < 30
+        ? `The largest comparable group has ${bestGroup.directional} usable plays but only ${bestGroup.directionalStops} classified over/under stops; at least 30 are needed to suggest a resize.`
+        : consistentShare < 0.65 || bestGroup.agreement < 0.75
+          ? 'The eligible plays contain enough stops, but the over/under direction varies too much between plays to justify resizing. A larger area is suggested for consistent undershoots; a smaller area for consistent overshoots.'
+          : 'The qualifying stops do not show enough repeatable longitudinal aim bias to justify a size change yet.';
     return withRotationHint({
       status: 'insufficient-evidence',
-      message: evidence.withAimPattern >= 3 ? 'Your inspected plays don’t show a consistent reason to resize yet.' :
-        'More inspected plays with measurable overaim or underaim are needed.',
+      message: bestGroup.directional >= 3 && bestGroup.directionalStops >= 30 &&
+        (consistentShare < 0.65 || bestGroup.agreement < 0.75)
+        ? 'No consistent overaim or underaim pattern yet.' : 'More comparable aim evidence is needed.',
       areaId: null,
       areaName: null,
-      reason: 'For an area trial, inspect at least 3 plays using the same area, client, player, and mod set. Different maps are fine. Reinspect older plays if their aim direction wasn’t recorded.',
+      reason: trialReason,
       evidence,
       stats: [],
     });
