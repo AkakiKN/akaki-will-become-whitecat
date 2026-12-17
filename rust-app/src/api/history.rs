@@ -84,7 +84,7 @@ pub async fn compare(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ImportRecommendationQuery { use_measured_resize: Option<bool> }
+pub struct ImportRecommendationQuery { use_measured_resize: Option<bool>, settings: Option<String> }
 
 pub async fn import_recommendations(
     State(state): State<Arc<AppState>>,
@@ -103,7 +103,9 @@ pub async fn import_recommendations(
             .or_insert_with(|| (player.to_owned(), Vec::new()));
         group.1.push(row);
     }
-    let settings = RecommendationSettings::from_value(&json!({"useMeasuredResize":query.use_measured_resize.unwrap_or(true)}));
+    let options = query.settings.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .unwrap_or_else(|| json!({"useMeasuredResize":query.use_measured_resize.unwrap_or(true)}));
+    let settings = RecommendationSettings::from_value(&options);
     let players: Vec<Value> = groups.into_values().map(|(player_name, rows)| {
         let ids: Vec<Value> = rows.iter().filter_map(|row| row["id"].as_str().map(|id| json!(id))).collect();
         json!({"playerName":player_name,"replayCount":rows.len(),"recommendation":make_recommendation_with_settings(&rows, settings),"historyIds":ids})

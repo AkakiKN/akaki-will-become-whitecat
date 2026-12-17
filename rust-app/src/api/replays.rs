@@ -58,6 +58,36 @@ pub async fn replays(
     Query(query): Query<ReplayQuery>,
 ) -> Json<Value> {
     let roots = state.detected_roots.read().await.clone();
+    tokio::task::spawn_blocking(move || list_rows(roots, query)).await
+        .unwrap_or_else(|_| Json(json!({"replays":[],"scanning":true})))
+}
+
+fn read_identity(file: &library::ReplayFile) -> Option<parser::ReplayHeader> {
+    use std::{collections::HashMap, path::PathBuf, sync::{LazyLock, Mutex}};
+    type Headers = HashMap<PathBuf, (DateTime<Utc>, u64, parser::ReplayHeader)>;
+    static CACHE: LazyLock<Mutex<Headers>> = LazyLock::new(Default::default);
+    if let Ok(cache) = CACHE.lock() {
+        if let Some((modified, size, header)) = cache.get(&file.path) {
+            if *modified == file.modified && *size == file.size {
+                return Some(header.clone());
+            }
+        }
+    }
+    let mut input = File::open(&file.path).ok()?;
+    let mut bytes = Vec::with_capacity(512);
+    input.by_ref().take(512).read_to_end(&mut bytes).ok()?;
+    let header = parser::parse_replay_header(&bytes).or_else(|_| {
+        input.take(65536 - 512).read_to_end(&mut bytes)?;
+        parser::parse_replay_header(&bytes)
+    }).ok()?;
+    if let Ok(mut cache) = CACHE.lock() {
+        if cache.len() >= 20000 { cache.clear(); }
+        cache.insert(file.path.clone(), (file.modified, file.size, header.clone()));
+    }
+    Some(header)
+}
+
+fn list_rows(roots: library::InstallRoots, query: ReplayQuery) -> Json<Value> {
     let since = (query.since > 0)
         .then(|| DateTime::<Utc>::from_timestamp_millis(query.since))
         .flatten();
@@ -75,7 +105,7 @@ pub async fn replays(
         if let Ok((files, client_scanning)) = library::list_replays_progressive(&root, since, None)
         {
             scanning |= client_scanning;
-            for file in files.into_iter().take(1500usize.saturating_sub(rows.len())) {
+            for file in files.into_iter().take(5000usize.saturating_sub(rows.len())) {
                 let path = file.path.to_string_lossy().into_owned();
                 let name = Path::new(&path)
                     .file_name()
@@ -91,22 +121,13 @@ pub async fn replays(
                 // Replay rows need identity for display, but decompressing every
                 // replay just to list it is expensive. Read only the small OSR
                 // header; the parser stops before the compressed frame block.
-                let mut header_bytes = Vec::with_capacity(4096);
-                if let Ok(replay_file) = File::open(&file.path) {
-                    let _ = replay_file.take(64 * 1024).read_to_end(&mut header_bytes);
-                }
-                let header = parser::parse_replay_header(&header_bytes).ok();
+                let header = read_identity(&file);
                 let hash = header
                     .as_ref()
                     .map(|h| h.beatmap_hash.as_str())
                     .unwrap_or("");
-                let map_root = if root.join("Songs").is_dir() {
-                    root.join("Songs")
-                } else {
-                    root.join("files")
-                };
-                let metadata = if client == "stable" && !hash.is_empty() && map_root.is_dir() {
-                    library::stable_beatmap_metadata_by_md5(&map_root, hash)
+                let metadata = if client == "stable" && !hash.is_empty() {
+                    library::stable_beatmap_metadata_by_md5(&root, hash)
                 } else {
                     None
                 };

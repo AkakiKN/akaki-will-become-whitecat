@@ -9,14 +9,17 @@ from osu_collections import analisar_estilo_osu
 
 
 def main() -> None:
-    request = json.load(sys.stdin)
+    request = json.loads(sys.stdin.buffer.read())
     paths = request.get("paths", [])
     profiles = {}
     for raw_path in paths:
         path = Path(raw_path)
-        raw = path.read_bytes()
-        md5_hash = hashlib.md5(raw).hexdigest()
-        result = analisar_estilo_osu(raw, md5_hash)
+        try:
+            raw = path.read_bytes()
+            md5_hash = hashlib.md5(raw).hexdigest()
+            result = analisar_estilo_osu(raw, md5_hash)
+        except (OSError, ValueError, ArithmeticError, IndexError, KeyError):
+            continue
         jump_pct = float(result.get("jump_pct") or 0.0)
         aim_control_pct = float(result.get("aim_ctrl_pct") or 0.0)
         profiles[md5_hash] = {
@@ -30,7 +33,7 @@ def main() -> None:
             "style": result.get("estilo", ""),
             "mode": result.get("mode", "osu"),
         }
-    json.dump({"profiles": profiles}, sys.stdout, ensure_ascii=False)
+    json.dump({"profiles": profiles}, sys.stdout, ensure_ascii=True)
 
 
 if __name__ == "__main__":

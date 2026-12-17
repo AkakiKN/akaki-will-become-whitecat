@@ -70,8 +70,8 @@ body{overflow-x:hidden}
 .replay-age-filter { margin-top:12px; padding:11px 12px 9px; border:1px solid #44454f; border-radius:9px; background:#1b1c22; }
 .replay-age-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; color:#e7e6ec; font-size:13px; font-weight:650; }
 .replay-age-heading output { color:#ffb3c2; font-variant-numeric:tabular-nums; text-align:right; }
-#replayAgeRange, #tapReplayRange { display:block; width:100%; min-height:34px; margin:9px 0 0; accent-color:#ff7897; cursor:pointer; }
-#replayAgeRange:focus-visible, #tapReplayRange:focus-visible { outline:2px solid #ff9daf; outline-offset:2px; border-radius:4px; }
+#replayAgeRange, #aimMapThreshold, #tapReplayRange { display:block; width:100%; min-height:34px; margin:9px 0 0; accent-color:#ff7897; cursor:pointer; }
+#replayAgeRange:focus-visible, #aimMapThreshold:focus-visible, #tapReplayRange:focus-visible { outline:2px solid #ff9daf; outline-offset:2px; border-radius:4px; }
 .replay-age-marks { position:relative; height:21px; margin:0 7px; color:#aeb0bc; font-size:10px; }
 .replay-age-marks span { position:absolute; transform:translateX(-50%); white-space:nowrap; }
 .replay-age-marks span:first-child { transform:none; }

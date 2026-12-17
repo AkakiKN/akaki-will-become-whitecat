@@ -66,7 +66,13 @@ pub async fn analyze_styles(
         };
         if paths.is_empty() { return Ok(HashMap::new()); }
         let request = json!({"paths":paths.values().map(|path| path.to_string_lossy()).collect::<Vec<_>>()});
-        let mut child = Command::new(helper)
+        let mut command = Command::new(helper);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000);
+        }
+        let mut child = command
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
         child.stdin.take().ok_or_else(|| anyhow::anyhow!("Could not open analyzer input"))?
             .write_all(&serde_json::to_vec(&request)?)?;

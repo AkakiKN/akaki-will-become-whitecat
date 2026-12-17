@@ -36,6 +36,10 @@ pub async fn save_area(
     v["unit"] = json!("mm");
     v["createdAt"] = json!(chrono::Utc::now().to_rfc3339());
     let mut cfg = s.settings.write().await;
+    if let Some(existing) = cfg.areas.iter().find(|a| a["name"] == name &&
+        a["width"].as_f64() == Some(w) && a["height"].as_f64() == Some(h)) {
+        return Ok((StatusCode::OK, Json(existing.clone())));
+    }
     cfg.areas.insert(0, v.clone());
     drop(cfg);
     s.persist().await.map_err(|_| {

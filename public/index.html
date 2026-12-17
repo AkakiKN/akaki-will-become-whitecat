@@ -255,8 +255,8 @@
         <section id="stabilityView" class="hidden" aria-labelledby="stabilityTitle">
           <h1 id="stabilityTitle">Aim <span>stability</span></h1>
           <p id="stabilityStatus" role="status"></p>
-          <label class="stability-repeat-control" for="stabilityRepeatCount">Replays per map for a firmer read
-            <select id="stabilityRepeatCount"><option value="1">1 replay</option><option value="2">2 replays</option><option value="3" selected>3 replays</option><option value="5">5 replays</option></select>
+          <label class="stability-repeat-control" for="stabilityRepeatCount">Minimum measured replays per map
+            <select id="stabilityRepeatCount"><option value="1" selected>1 replay</option><option value="2">2 replays</option><option value="3">3 replays</option><option value="5">5 replays</option></select>
           </label>
           <div class="stability-results" id="stabilityResults"></div>
         </section>
@@ -312,7 +312,7 @@
                   <label>Replays agreeing (%)<input id="checkMinAgreement" type="number" min="50" max="100" value="75"></label>
                 </div>
               </details>
-              <div class="settings-actions settings-comparison-actions"><button type="button" class="subtle-button" id="resetComparisonSettings">Reset to balanced</button><p id="comparisonSettingsStatus" role="status">Balanced: 3 replays, 30 directional stops, 60% same-direction share, 75% replay agreement.</p></div>
+              <div class="settings-actions settings-comparison-actions"><button type="button" class="subtle-button" id="resetComparisonSettings">Reset evidence checks</button><p id="comparisonSettingsStatus" role="status">Balanced: 3 replays, 30 directional stops, 60% same-direction share, 75% replay agreement.</p></div>
             </section>
           </div>
         </section>

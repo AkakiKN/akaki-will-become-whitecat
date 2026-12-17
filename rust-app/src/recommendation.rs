@@ -1,5 +1,5 @@
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug)]
 pub struct RecommendationSettings {
@@ -63,6 +63,7 @@ fn client_group(row: &Value) -> Option<&'static str> {
     match row["client"].as_str()? {
         "stable" | "osu!stable" => Some("osu!stable"),
         "lazer" | "osu!lazer" => Some("osu!lazer"),
+        "imported" if row["origin"] == "import" => Some("imported"),
         _ => None,
     }
 }
@@ -77,8 +78,7 @@ pub fn make_recommendation_with_settings(history: &[Value], settings: Recommenda
     let eligible: Vec<&Value> = history
         .iter()
         .filter(|r| {
-            r["origin"] != "import"
-                && r["mode"].as_i64().unwrap_or(0) == 0
+            r["mode"].as_i64().unwrap_or(0) == 0
                 && r["area"].is_object()
                 && !r["areaKey"].as_str().unwrap_or("").is_empty()
                 && num(r, "trajectorySamples") >= settings.min_samples_per_play as f64
@@ -89,14 +89,15 @@ pub fn make_recommendation_with_settings(history: &[Value], settings: Recommenda
                 && client_group(r).is_some()
         })
         .collect();
-    let mut groups: HashMap<String, Vec<&Value>> = HashMap::new();
+    let mut groups: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
     for r in &eligible {
         let player = r["playerName"].as_str().unwrap_or("").trim().to_lowercase();
         if player.is_empty() || player == "unknown player" {
             continue;
         }
         let key = format!(
-            "{}|{}|{}",
+            "{}|{}|{}|{}",
+            r["origin"] == "import",
             player,
             client_group(r).unwrap_or(""),
             r["areaKey"].as_str().unwrap_or("")
@@ -105,6 +106,7 @@ pub fn make_recommendation_with_settings(history: &[Value], settings: Recommenda
     }
     let mut best: Option<(usize, Vec<&Value>, bool, usize)> = None;
     let mut strongest_near: Option<(usize, usize, bool, f64, f64)> = None;
+    let mut conflicting = false;
     for rows in groups.values() {
         let plays: Vec<_> = rows
             .iter()
@@ -126,12 +128,17 @@ pub fn make_recommendation_with_settings(history: &[Value], settings: Recommenda
         ) else {
             continue;
         };
+        if (over_share - 0.5).abs() < 1e-10 {
+            conflicting = true;
+            continue;
+        }
         let over = over_share > 0.5;
         if settings.use_measured_resize {
             let Some(area_scale) = median(plays.iter().map(|r| num(r, "medianAreaScaleFactor")).collect()) else {
                 continue;
             };
             if (over && area_scale <= 1.0) || (!over && area_scale >= 1.0) {
+                conflicting = true;
                 continue;
             }
         }
@@ -178,8 +185,7 @@ pub fn make_recommendation_with_settings(history: &[Value], settings: Recommenda
         .filter(|r| {
             r["area"].is_object()
                 && (!num(r, "trajectorySamples").is_finite()
-                    || num(r, "trajectorySamples") < settings.min_samples_per_play as f64
-                    || (settings.use_measured_resize && !num(r, "medianAreaScaleFactor").is_finite()))
+                    || (settings.use_measured_resize && r.get("medianAreaScaleFactor").is_none()))
         })
         .count();
     let (near_stops, near_plays, near_over, near_share, near_agreement) = strongest_near
@@ -191,10 +197,13 @@ pub fn make_recommendation_with_settings(history: &[Value], settings: Recommenda
             format!("{} inspected plays still need a fresh cursor-stop inspection.", needs_reinspection)
         } else if directional.len() < settings.min_plays || directional_stops < settings.min_total_stops {
             format!("{} plays have measurable cursor stops. One player, client, and area need at least {} plays and {} directional stops.", directional.len(), settings.min_plays, settings.min_total_stops)
+        } else if near_plays > 0 && (near_plays < settings.min_plays || near_stops < settings.min_total_stops) {
+            format!("The largest setup has {near_plays} plays and {near_stops} stops. One player, client and area need {} plays and {} stops.", settings.min_plays, settings.min_total_stops)
         } else if near_plays > 0 {
             format!("Across the closest matching setup, {} plays and {} stops lean {} ({:.1}% directional share; {:.1}% of plays agree). Your settings require at least {:.0}% direction share and {:.0}% play agreement.", near_plays, near_stops, if near_over { "overaim" } else { "underaim" }, near_share * 100.0, near_agreement * 100.0, settings.min_direction_share * 100.0, settings.min_play_agreement * 100.0)
         } else {
-            "No measured plays match a known osu!stable or osu!lazer setup yet.".to_owned()
+            if conflicting { "No clear resize direction. The stop counts are tied or disagree with measured travel.".to_owned() }
+            else { "No comparable plays with a known player yet.".to_owned() }
         };
         return json!({"status":"insufficient-evidence","message":message,"evidence":evidence,"stats":[]});
     };
@@ -255,6 +264,20 @@ mod tests {
         let rows = overaim_plays(3);
         assert_eq!(make_recommendation(&rows)["status"], "trial");
         let settings = RecommendationSettings::from_value(&json!({"minTotalStops":31}));
+        assert_eq!(make_recommendation_with_settings(&rows, settings)["status"], "insufficient-evidence");
+    }
+
+    #[test]
+    fn imported_settings_and_direction() {
+        let mut rows = overaim_plays(2);
+        for row in &mut rows {
+            row["origin"] = json!("import");
+            row["client"] = json!("imported");
+        }
+        let settings = RecommendationSettings::from_value(&json!({"minPlays":2,"minTotalStops":20,"useMeasuredResize":false}));
+        assert_eq!(make_recommendation_with_settings(&rows, settings)["adjustmentPercent"], 5.0);
+        rows[0]["undershoots"] = json!(10);
+        rows[1]["undershoots"] = json!(10);
         assert_eq!(make_recommendation_with_settings(&rows, settings)["status"], "insufficient-evidence");
     }
 

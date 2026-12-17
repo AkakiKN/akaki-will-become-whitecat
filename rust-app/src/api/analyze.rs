@@ -162,12 +162,10 @@ async fn run_analysis(
     let mut area_updated = false;
     if !view_only && !tap_only {
         let mut cfg = state.settings.write().await;
-        if let Some(existing) = cfg.history.iter_mut().find(|row| row["id"].as_str() == Some(id.as_str())) {
-            area_updated = existing["area"] != record["area"];
-            *existing = record.clone();
-        } else {
-            cfg.history.push(record.clone());
+        if let Some(index) = cfg.history.iter().position(|row| row["id"].as_str() == Some(id.as_str())) {
+            area_updated = cfg.history.remove(index)["area"] != record["area"];
         }
+        cfg.history.push(record);
         if cfg.history.len() > 5000 {
             let excess = cfg.history.len() - 5000;
             cfg.history.drain(0..excess);
