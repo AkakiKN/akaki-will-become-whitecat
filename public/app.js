@@ -528,6 +528,19 @@
       const style = state.mapStyles.get(String(replay.beatmapHash || '').toLowerCase());
       const styleLabel = style?.mode === 'osu' ? `<span class="replay-difficulty">Pure aim · ${Number(style.aimPct).toFixed(1)}%</span>` : '';
       row.innerHTML = `<span class="map-thumb ${tint}"><b>${escapeText((title.trim()[0] || '♪').toUpperCase())}</b></span><span class="replay-meta"><span class="replay-title">${escapeText(title)}</span><span class="replay-artist">${escapeText(artist)}</span><span class="replay-difficulty">${escapeText(replay.difficulty || 'Difficulty unavailable')}</span>${styleLabel}</span><span class="replay-selected-mark" aria-hidden="true">✓</span>`;
+      if (/^[a-f0-9]{32}$/i.test(replay.beatmapHash || '') && state.status?.clients?.stable?.present) {
+        const image = document.createElement('img');
+        image.className = 'map-thumb-image';
+        image.alt = '';
+        image.loading = 'lazy';
+        image.decoding = 'async';
+        image.hidden = true;
+        image.addEventListener('load', () => { image.hidden = false; }, {once:true});
+        image.addEventListener('error', () => image.remove(), {once:true});
+        const origin = window.__TAURI__ ? 'http://127.0.0.1:43171' : '';
+        image.src = `${origin}/api/map-background/${replay.beatmapHash.toLowerCase()}`;
+        row.querySelector('.map-thumb').append(image);
+      }
       row.addEventListener('click', () => selectReplay(replay, row));
       const progress = document.createElement('span');
       progress.className = 'replay-inspect-state hidden';

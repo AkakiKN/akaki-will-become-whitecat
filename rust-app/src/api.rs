@@ -8,6 +8,7 @@ use tokio::net::TcpListener;
 use tower_http::cors::CorsLayer;
 
 pub mod analyze;
+pub mod backgrounds;
 pub mod history;
 pub mod map_styles;
 pub mod replays;
@@ -26,6 +27,7 @@ pub async fn serve(listener: TcpListener) -> anyhow::Result<()> {
     let app = Router::new()
         .route("/api/status", get(replays::status))
         .route("/api/replays", get(replays::replays))
+        .route("/api/map-background/{hash}", get(backgrounds::background))
         .route("/api/areas", get(settings::areas).post(settings::save_area))
         .route("/api/areas/delete", post(settings::delete_area))
         .route(
