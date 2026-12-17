@@ -52,7 +52,7 @@ pub struct TapAimByTiming { pub early: TapAimCounts, pub on_time: TapAimCounts, 
 pub struct TapAimSummary { pub mean_error_radii: Option<f64>, pub matched: usize, pub coverage: f64, pub overshoots: usize, pub undershoots: usize, pub centered: usize, pub side: usize, pub inside_circle: usize, pub mean_offset_x_radii: Option<f64>, pub mean_offset_y_radii: Option<f64>, pub by_timing: TapAimByTiming }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Summary { pub circles: usize, pub clicks: usize, pub matched_circles: usize, pub unmatched_circles: usize, pub matched_non_circle_objects: usize, pub non_circle_matched_types: serde_json::Value, pub unmatched_clicks: usize, pub mean_aim_error_px: Option<f64>, pub mean_aim_error_radii: Option<f64>, pub area_aim_error_radii: Option<f64>, pub mean_along_approach_aim_error_radii: Option<f64>, pub mean_signed_cross_track_screen_y_down_radii: Option<f64>, pub aim_spread_along: Option<f64>, pub aim_spread_side: Option<f64>, pub entered_targets: usize, pub trajectory_samples: usize, pub trajectory_candidates: usize, pub trajectory_coverage: f64, pub ambiguous_trajectories: usize, pub median_signed_landing_error_radii: Option<f64>, pub overshoots: usize, pub undershoots: usize, pub centered: usize, pub lateral_misses: usize, pub near_misses: usize, pub wide_misses: usize, pub aim_direction_counts: serde_json::Value, pub excluded_non_circle_objects: usize, pub early: usize, pub near_zero: usize, pub late: usize }
+pub struct Summary { pub circles: usize, pub clicks: usize, pub matched_circles: usize, pub unmatched_circles: usize, pub matched_non_circle_objects: usize, pub non_circle_matched_types: serde_json::Value, pub unmatched_clicks: usize, pub mean_aim_error_px: Option<f64>, pub mean_aim_error_radii: Option<f64>, pub area_aim_error_radii: Option<f64>, pub mean_along_approach_aim_error_radii: Option<f64>, pub mean_signed_cross_track_screen_y_down_radii: Option<f64>, pub aim_spread_along: Option<f64>, pub aim_spread_side: Option<f64>, pub entered_targets: usize, pub trajectory_samples: usize, pub trajectory_candidates: usize, pub trajectory_coverage: f64, pub ambiguous_trajectories: usize, pub median_signed_landing_error_radii: Option<f64>, pub median_area_scale_factor: Option<f64>, pub overshoots: usize, pub undershoots: usize, pub centered: usize, pub lateral_misses: usize, pub near_misses: usize, pub wide_misses: usize, pub aim_direction_counts: serde_json::Value, pub excluded_non_circle_objects: usize, pub early: usize, pub near_zero: usize, pub late: usize }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Analysis { pub summary: Summary, pub events: Vec<Event>, pub warnings: Vec<String>, pub timing_events: Vec<TimingEvent>, pub tap_timing: TapTiming, pub tap_aim: TapAimSummary }
@@ -247,9 +247,7 @@ pub fn analyze(replay: &Replay, beatmap: &Beatmap) -> Result<Analysis> {
     };
     let tap_timing = TapTiming { early, on_time, late, measured:timing_offsets.len(), median_offset_ms, hit_window_ms:tap_hit_window };
     let mean = |values:&[f64]| if values.is_empty(){None}else{Some(values.iter().sum::<f64>()/values.len() as f64)};
-    let median = |values:&[f64]| {let mut v=values.to_vec();v.sort_by(f64::total_cmp);if v.is_empty(){None}else{Some(if v.len()%2==0{(v[v.len()/2-1]+v[v.len()/2])/2.0}else{v[v.len()/2]})}};
     let tap_aim = TapAimSummary { mean_error_radii:mean(&tap_distances), matched:tap_distances.len(), coverage:if circles.is_empty(){0.0}else{tap_distances.len() as f64/circles.len() as f64}, overshoots:tap_over, undershoots:tap_under, centered:tap_centered, side:tap_side, inside_circle:tap_inside, mean_offset_x_radii:mean(&tap_offsets_x), mean_offset_y_radii:mean(&tap_offsets_y), by_timing:tap_aim_by_timing };
-
     // Preserve the trajectory analyzer's pre-existing click-association scan;
     // Tap Flow's revised matching above must not alter Replay Lab results.
     let mut used_objects = vec![false; beatmap.hit_objects.len()];
@@ -279,6 +277,7 @@ pub fn analyze(replay: &Replay, beatmap: &Beatmap) -> Result<Analysis> {
     let mut errors_px = Vec::new();
     let mut errors_radii = Vec::new();
     let mut signed_landing = Vec::new();
+    let mut area_scale_factors = Vec::new();
     let mut signed_cross_track = Vec::new();
     let mut entered_targets = 0;
     let mut overshoots = 0;
@@ -300,12 +299,13 @@ pub fn analyze(replay: &Replay, beatmap: &Beatmap) -> Result<Analysis> {
         };
         let landing_index = (landing.landing.path_index.round() as usize).min(replay.frames.len().saturating_sub(1));
         let approach_start = landing.path_start.max(replay.frames.partition_point(|f| f.time_ms < target.time_ms - 260));
-        let Some(axis) = approach::find_approach_axis(&replay.frames, approach_start, landing_index, target_pos.x, target_pos.y, radius) else {
+        let Some(approach) = approach::find_approach_axis(&replay.frames, approach_start, landing_index, target_pos.x, target_pos.y, radius) else {
             events.push(Event {object_index:target.index, target_time_ms:target.time_ms, click_associated:matched_circles.contains(&target.index),
                 aim:uncertain_aim(target_json, Some(Point{x:landing.landing.x,y:landing.landing.y,time_ms:Some(landing.landing.time_ms.round() as i64),radius:None}),
                     Some(Point{x:landing.exit.x,y:landing.exit.y,time_ms:None,radius:None}), "approach-direction-unavailable")});
             continue;
         };
+        let axis = approach.axis;
         let (dx, dy) = (landing.landing.x - target_pos.x, landing.landing.y - target_pos.y);
         let distance_px = dx.hypot(dy);
         let signed_px = dx * axis.x + dy * axis.y;
@@ -325,6 +325,16 @@ pub fn analyze(replay: &Replay, beatmap: &Beatmap) -> Result<Analysis> {
         let entered_circle = closest_path_px <= radius + 1e-6;
         let lateral_miss = !entered_circle && cross_px > radius * 0.25 && distance_px >= radius * 0.8;
         let aim_class = if signed_px > radius * 0.2 { "overshoot" } else if signed_px < -radius * 0.2 { "undershoot" } else { "centered" };
+        if aim_class != "centered" && cross_px <= radius * 0.9 {
+            let start_frame = replay.frames[approach.start_index];
+            let travel_px = (target_pos.x - start_frame.x) * axis.x + (target_pos.y - start_frame.y) * axis.y;
+            if travel_px >= radius * 1.5 {
+                let factor = 1.0 + signed_px / travel_px;
+                if factor.is_finite() && (0.5..=1.5).contains(&factor) {
+                    area_scale_factors.push(factor);
+                }
+            }
+        }
         let direction_severity = if signed_radii >= 1.0 { "far-overshoot" } else if signed_radii <= -1.0 { "far-undershoot" } else { "normal" };
         let miss_category = if entered_circle {"entered"} else if lateral_miss {"lateral"} else if closest_path_px <= radius*1.5 {"near"} else {"wide"};
         match aim_class {"overshoot"=>overshoots+=1,"undershoot"=>undershoots+=1,_=>centered+=1};
@@ -365,7 +375,7 @@ pub fn analyze(replay: &Replay, beatmap: &Beatmap) -> Result<Analysis> {
     let summary = Summary {circles:circles.len(),clicks:replay.clicks.len(),matched_circles:matched_circles.len(),unmatched_circles:circles.len().saturating_sub(matched_circles.len()),matched_non_circle_objects,
         non_circle_matched_types:non_circle_types,unmatched_clicks:replay.clicks.len().saturating_sub(matched_circles.len()+matched_non_circle_objects),
         mean_aim_error_px:mean(&errors_px),mean_aim_error_radii:mean(&errors_radii),area_aim_error_radii:mean(&abs_signed),mean_along_approach_aim_error_radii:mean(&abs_signed),mean_signed_cross_track_screen_y_down_radii:mean(&signed_cross_track),
-        aim_spread_along:spread(&signed_landing),aim_spread_side:spread(&signed_cross_track),entered_targets,trajectory_samples:measured,trajectory_candidates:events.len(),trajectory_coverage,ambiguous_trajectories:events.len().saturating_sub(measured),median_signed_landing_error_radii:median(&signed_landing),
+        aim_spread_along:spread(&signed_landing),aim_spread_side:spread(&signed_cross_track),entered_targets,trajectory_samples:measured,trajectory_candidates:events.len(),trajectory_coverage,ambiguous_trajectories:events.len().saturating_sub(measured),median_signed_landing_error_radii:median(&signed_landing),median_area_scale_factor:median(&area_scale_factors),
         overshoots,undershoots,centered,lateral_misses,near_misses,wide_misses,aim_direction_counts:serde_json::Value::Object(direction_counts),excluded_non_circle_objects,
         early,near_zero:on_time,late};
     Ok(Analysis { summary, events, warnings, timing_events, tap_timing, tap_aim })

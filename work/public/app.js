@@ -222,7 +222,7 @@
     $('suggestedAreaReading').textContent = areaText(rec?.suggestedArea, 'No suggestion yet');
     $('suggestedAreaDiagram').classList.toggle('hidden', !rec?.suggestedArea);
     const suggestionDetails = rec?.suggestedArea
-      ? `${rec.status === 'trial' ? 'Trial size.' : 'Previously tested.'} ${rec.reason || ''}`
+      ? `${rec.status === 'trial' ? 'Trial size.' : rec.status === 'balanced' ? 'No resize needed.' : 'Previously tested.'} ${rec.reason || ''}`
       : [rec?.message || 'Inspect replays to get a suggestion.', rec?.reason].filter(Boolean).join(' ');
     $('areaSuggestionDetails').textContent = [suggestionDetails, rec?.rotationHint?.message, rec?.rotationHint?.reason]
       .filter(Boolean).join(' ');
@@ -2250,7 +2250,6 @@
     $('stabilityView').classList.toggle('hidden', view !== 'stability');
     $('tapFlowView').classList.toggle('hidden', view !== 'tap-flow');
     $('stabilityViewButton').setAttribute('aria-pressed', String(view === 'stability'));
-    $('tapFlowViewButton').setAttribute('aria-pressed', String(view === 'tap-flow'));
     if (view === 'tap-flow') {
       updateTapControls();
       if (!tapLab.loaded || tapLab.scanning) void loadTapReplays();
@@ -2276,7 +2275,6 @@
   $('replayViewButton').addEventListener('click', () => showWorkspaceView('replays'));
   $('importViewButton').addEventListener('click', () => showWorkspaceView('imports'));
   $('stabilityViewButton').addEventListener('click', () => showWorkspaceView('stability'));
-  $('tapFlowViewButton').addEventListener('click', () => showWorkspaceView('tap-flow'));
   $('areaViewButton').addEventListener('click', () => showWorkspaceView('areas'));
   for (const id of comparisonSettingIds) $(id).addEventListener('change', saveComparisonSettings);
   $('checkStrictness').addEventListener('input', applyStrictnessPreset);

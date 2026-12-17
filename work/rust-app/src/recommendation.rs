@@ -65,9 +65,8 @@ fn client_group(row: &Value) -> Option<&'static str> {
     }
 }
 
-/// A deliberately conservative recommendation: only repeated same-player,
-/// client, and area evidence can produce a 5% trial. Different maps and mods
-/// are valid evidence, as long as they remain the same osu! client.
+/// A deliberately conservative recommendation: repeated comparable plays are
+/// used to estimate an area scale from cursor travel and signed landing error.
 pub fn make_recommendation(history: &[Value]) -> Value {
     make_recommendation_with_settings(history, RecommendationSettings::default())
 }
@@ -84,6 +83,7 @@ pub fn make_recommendation_with_settings(history: &[Value], settings: Recommenda
                 && num(r, "trajectoryCoverage") >= settings.min_coverage
                 && num(r, "overshoots").is_finite()
                 && num(r, "undershoots").is_finite()
+                && num(r, "medianAreaScaleFactor").is_finite()
                 && client_group(r).is_some()
         })
         .collect();
@@ -125,6 +125,12 @@ pub fn make_recommendation_with_settings(history: &[Value], settings: Recommenda
             continue;
         };
         let over = over_share > 0.5;
+        let Some(area_scale) = median(plays.iter().map(|r| num(r, "medianAreaScaleFactor")).collect()) else {
+            continue;
+        };
+        if (over && area_scale <= 1.0) || (!over && area_scale >= 1.0) {
+            continue;
+        }
         let agreement = plays
             .iter()
             .filter(|r| {
@@ -167,7 +173,9 @@ pub fn make_recommendation_with_settings(history: &[Value], settings: Recommenda
         .iter()
         .filter(|r| {
             r["area"].is_object()
-                && (!num(r, "trajectorySamples").is_finite() || num(r, "trajectorySamples") < settings.min_samples_per_play as f64)
+                && (!num(r, "trajectorySamples").is_finite()
+                    || num(r, "trajectorySamples") < settings.min_samples_per_play as f64
+                    || !num(r, "medianAreaScaleFactor").is_finite())
         })
         .count();
     let (near_stops, near_plays, near_over, near_share, near_agreement) = strongest_near
@@ -190,10 +198,31 @@ pub fn make_recommendation_with_settings(history: &[Value], settings: Recommenda
     let (Some(width), Some(height)) = (area["width"].as_f64(), area["height"].as_f64()) else {
         return json!({"status":"insufficient-evidence","message":"Area dimensions are missing.","evidence":evidence,"stats":[]});
     };
-    let factor = if over { 1.05 } else { 0.95 };
+    let Some(measured_factor) = median(rows.iter().map(|r| num(r, "medianAreaScaleFactor")).collect()) else {
+        return json!({"status":"insufficient-evidence","message":"Reinspect these plays to measure how far the cursor traveled before each stop.","evidence":evidence,"stats":[]});
+    };
+    if (over && measured_factor <= 1.0) || (!over && measured_factor >= 1.0) {
+        return json!({"status":"insufficient-evidence","message":"The measured cursor travel does not support a reliable area-size change yet.","evidence":evidence,"stats":[]});
+    }
+    // Keep an experiment within a cautious range even when a short approach
+    // makes the per-play scale estimate unusually large.
+    let raw_adjustment = (measured_factor - 1.0) * 100.0;
+    let adjustment_percent = raw_adjustment.clamp(-20.0, 20.0);
+    let factor = if adjustment_percent.abs() < 0.5 { 1.0 } else { 1.0 + adjustment_percent / 100.0 };
     let w = (width * factor * 100.0).round() / 100.0;
     let h = (height * factor * 100.0).round() / 100.0;
-    json!({"status":"trial","suggestedArea":{"width":w,"height":h},"baseline":area,"message":format!("Try {w} × {h} mm as an experiment."),"reason":format!("{} was consistent across {} plays and {stops} directional stops. This changes both dimensions by 5% while keeping the aspect ratio.",if over{"Overshoot"}else{"Undershoot"},rows.len()),"evidence":evidence,"stats":[]})
+    let direction = if over { "overaim" } else { "under-aim" };
+    let change = if adjustment_percent > 0.0 { "increase" } else { "decrease" };
+    let status = if adjustment_percent.abs() < 0.5 { "balanced" } else { "trial" };
+    let message = if status == "balanced" {
+        "Your current area looks close to balanced.".to_owned()
+    } else {
+        format!("Try {w} × {h} mm ({change} area by {:.1}%).", adjustment_percent.abs())
+    };
+    let cap_note = if (raw_adjustment - adjustment_percent).abs() >= 0.05 {
+        format!(" The raw estimate was {raw_adjustment:+.1}%, capped to a 20% experiment for safety.")
+    } else { String::new() };
+    json!({"status":status,"suggestedArea":{"width":w,"height":h},"baseline":area,"adjustmentPercent":adjustment_percent,"message":message,"reason":format!("Measured {direction} across {} plays and {stops} directional stops. Cursor travel and signed stop distance estimate a {raw_adjustment:+.1}% area change; both dimensions keep the same aspect ratio.{cap_note}",rows.len()),"evidence":evidence,"stats":[]})
 }
 
 #[cfg(test)]
@@ -205,7 +234,8 @@ mod tests {
             "origin":"local", "mode":0, "client":"stable", "playerName":"Player",
             "area":{"width":55.3,"height":31.106249}, "areaKey":"55.3x31.106249",
             "trajectorySamples":100, "trajectoryCoverage":0.8,
-            "overshoots":10, "undershoots":0, "medianSignedLandingErrorRadii":0.4
+            "overshoots":10, "undershoots":0, "medianSignedLandingErrorRadii":0.4,
+            "medianAreaScaleFactor":1.04
         })).collect()
     }
 

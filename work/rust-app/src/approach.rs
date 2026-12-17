@@ -3,6 +3,9 @@ use crate::parser::Frame;
 #[derive(Clone, Copy, Debug)]
 pub struct Vector { pub x: f64, pub y: f64 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Approach { pub axis: Vector, pub start_index: usize }
+
 fn continuous(frames: &[Frame], a: usize, b: usize) -> bool {
     a < frames.len() && b < frames.len() && b >= a &&
         (a + 1..=b).all(|i| frames[i].time_ms - frames[i - 1].time_ms <= 40 && frames[i].time_ms >= frames[i - 1].time_ms)
@@ -10,7 +13,7 @@ fn continuous(frames: &[Frame], a: usize, b: usize) -> bool {
 
 /// Match parser.js findApproachAxis: choose the longest continuous run that
 /// moves toward the target, then normalize its observed direction.
-pub fn find_approach_axis(frames: &[Frame], start: usize, landing: usize, tx: f64, ty: f64, radius: f64) -> Option<Vector> {
+pub fn find_approach_axis(frames: &[Frame], start: usize, landing: usize, tx: f64, ty: f64, radius: f64) -> Option<Approach> {
     let (mut run_start, mut run_end) = (None, None);
     let mut best: Option<(usize, usize, f64)> = None;
     let finish = |rs: &mut Option<usize>, re: &mut Option<usize>, best: &mut Option<(usize, usize, f64)>| {
@@ -32,7 +35,7 @@ pub fn find_approach_axis(frames: &[Frame], start: usize, landing: usize, tx: f6
     }
     finish(&mut run_start,&mut run_end,&mut best);
     let (a,b,_) = best?; let (x,y)=(frames[b].x-frames[a].x,frames[b].y-frames[a].y); let n=x.hypot(y);
-    (n>0.0).then_some(Vector{x:x/n,y:y/n})
+    (n>0.0).then_some(Approach{axis:Vector{x:x/n,y:y/n},start_index:a})
 }
 
 pub fn point_segment_distance(px:f64,py:f64,ax:f64,ay:f64,bx:f64,by:f64)->f64 {
