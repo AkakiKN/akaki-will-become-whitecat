@@ -17,6 +17,7 @@
     "active": true,
     "targets": ["nsis"],
     "icon": ["../assets/whitecat.ico"],
+    "resources": ["resources/osu-map-style.exe"],
     "windows": {
       "nsis": {
         "installMode": "currentUser",

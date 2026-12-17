@@ -17,7 +17,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tauri::{WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 const PORT: u16 = 43171;
 const HOST: &str = "127.0.0.1";
@@ -42,6 +42,9 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![choose_folder])
         .setup(|app| {
+            if let Ok(helper) = app.path().resolve("resources/osu-map-style.exe", tauri::path::BaseDirectory::Resource) {
+                std::env::set_var("OSU_MAP_STYLE_HELPER", helper);
+            }
             let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
             thread::Builder::new()
                 .name("whitecat-local-service".into())

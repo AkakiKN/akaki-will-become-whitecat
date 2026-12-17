@@ -2,6 +2,7 @@
 /rust-app/target/
 /rust-app/target-review/
 /rust-app/gen/
+/work/
 /orbit-browser/
 /lzma_pkg/
 *.tgz

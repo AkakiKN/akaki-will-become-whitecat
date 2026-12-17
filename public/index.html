@@ -94,6 +94,13 @@
               <span>Player in replay</span>
               <select id="replayPlayerFilter"><option value="all">All players</option></select>
             </label>
+            <section class="replay-age-filter aim-map-pick" aria-label="Select replays by map aim style">
+              <div class="replay-age-heading"><label for="aimMapThreshold">Pure aim share</label><output id="aimMapThresholdValue" for="aimMapThreshold">Above 60%</output></div>
+              <input id="aimMapThreshold" type="range" min="0" max="100" step="1" value="60">
+              <p>Uses the supplied osu!Collections script: Jump % + Aim Control %. Keeps your date, client, source, player, and search filters.</p>
+              <button type="button" class="range-select-button" id="selectAimMaps">Select aim maps above 60%</button>
+              <p id="aimMapStatus" role="status" aria-live="polite">This replaces checked plays with qualifying maps after classification.</p>
+            </section>
             <section class="replay-batch" aria-label="Compare selected replays">
               <div class="replay-batch-actions">
                 <button type="button" id="compareReplays" disabled>Inspect selected plays</button>
@@ -150,7 +157,7 @@
                   <article class="metric-card metric-overshoot"><div class="metric-label"><span class="metric-icon">⌁</span> TRAJECTORY OUTCOMES</div><div class="metric-value pattern-value" id="patternValue">—</div><div class="metric-caption" id="patternCaption">Over 0 · Under 0 · Centered 0 · Entered 0 · No entry 0 · Side-offset flags 0 · Uncertain 0</div></article>
                 </div>
                 <section id="mapStyleCard" class="map-style-card hidden" aria-labelledby="mapStyleTitle">
-                  <div class="result-detail-head"><div><strong id="mapStyleTitle">Map style context</strong><span>Describes chart patterns; it doesn't affect your area recommendation.</span></div></div>
+                  <div class="result-detail-head"><div><strong id="mapStyleTitle">osu!Collections map style</strong><span>Pure aim share is the script’s Jump % + Aim Control %.</span></div></div>
                   <div id="mapStyleMetrics" class="map-style-metrics"></div>
                 </section>
                 <div class="result-details">
@@ -279,7 +286,7 @@
             </section>
             <section class="panel settings-panel" aria-labelledby="mapStyleSettingsTitle">
               <div class="section-kicker">OPTIONAL REPLAY CONTEXT</div><h2 id="mapStyleSettingsTitle">Map style details</h2>
-              <p>Show chart spacing, rhythm density, and turn patterns beside replay aim results. This describes the map, not your aim skill.</p>
+              <p>Show the supplied script’s map-style percentages beside replay results. This describes the map, not your aim skill.</p>
               <div class="settings-actions"><span id="mapStyleSettingStatus" role="status">Off</span><button type="button" class="subtle-button" id="mapStyleToggle" aria-pressed="false">Enable</button></div>
             </section>
             <section class="panel settings-panel settings-comparison" aria-labelledby="comparisonSettingsTitle">

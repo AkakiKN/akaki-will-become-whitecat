@@ -154,52 +154,6 @@ pub fn parse_beatmap(text: &str) -> Result<Beatmap> {
     Ok(Beatmap { md5, title, artist, difficulty_name:difficulty, mode, circle_size, overall_difficulty, hit_objects })
 }
 
-/// Chart rhythm and spacing context, not a measure of a player's aim skill.
-pub fn map_style_profile(beatmap: &Beatmap) -> serde_json::Value {
-    let objects: Vec<&HitObject> = beatmap.hit_objects.iter()
-        .filter(|object| object.kind == "circle" || object.kind == "slider")
-        .collect();
-    let object_count = objects.len();
-    let sliders = objects.iter().filter(|object| object.kind == "slider").count();
-    let radius = (54.4 - 4.48 * beatmap.circle_size).max(1.0);
-    let mut jumps = 0usize;
-    let mut fast_gaps = 0usize;
-    let mut sharp_turns = 0usize;
-    let mut spacing = 0.0;
-    let mut transitions = 0usize;
-    let mut previous_vector: Option<(f64, f64)> = None;
-    for pair in objects.windows(2) {
-        let dx = pair[1].x - pair[0].x;
-        let dy = pair[1].y - pair[0].y;
-        let distance_radii = dx.hypot(dy) / radius;
-        let interval = pair[1].time_ms - pair[0].time_ms;
-        transitions += 1;
-        spacing += distance_radii;
-        if distance_radii >= 3.5 { jumps += 1; }
-        if (1..=180).contains(&interval) { fast_gaps += 1; }
-        if let Some((previous_x, previous_y)) = previous_vector {
-            let lengths = previous_x.hypot(previous_y) * dx.hypot(dy);
-            if lengths > 0.0 {
-                let cosine = ((previous_x * dx + previous_y * dy) / lengths).clamp(-1.0, 1.0);
-                if cosine.acos().to_degrees() >= 100.0 { sharp_turns += 1; }
-            }
-        }
-        previous_vector = Some((dx, dy));
-    }
-    let duration_ms = objects.first().zip(objects.last())
-        .map(|(first, last)| last.time_ms - first.time_ms).unwrap_or(0);
-    serde_json::json!({
-        "objects":object_count,
-        "transitions":transitions,
-        "jumpShare":(transitions > 0).then_some(jumps as f64 / transitions as f64),
-        "fastGapShare":(transitions > 0).then_some(fast_gaps as f64 / transitions as f64),
-        "sharpTurnShare":(transitions > 1).then_some(sharp_turns as f64 / (transitions - 1) as f64),
-        "sliderShare":(object_count > 0).then_some(sliders as f64 / object_count as f64),
-        "meanSpacingRadii":(transitions > 0).then_some(spacing / transitions as f64),
-        "objectsPerMinute":(duration_ms > 0).then_some(object_count as f64 * 60_000.0 / duration_ms as f64),
-    })
-}
-
 use md5::Digest;
 pub fn analyze(replay: &Replay, beatmap: &Beatmap) -> Result<Analysis> {
     if replay.mode != 0 || beatmap.mode != 0 { bail!("Replay analysis supports osu!standard. Choose a replay from that mode."); }

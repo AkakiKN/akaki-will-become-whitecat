@@ -178,7 +178,7 @@ async fn run_analysis(
             .await
             .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     }
-    let mut result = json!({"summary":analysis.summary,"replay":{"name":name,"playerName":replay.player_name,"client":client,"beatmapHash":replay.beatmap_hash,"mods":replay.mods},"beatmap":{"path":mapfile.path,"client":beatmap_client,"title":beatmap.title,"artist":beatmap.artist,"difficulty":beatmap.difficulty_name,"mode":beatmap.mode},"mapStyle":parser::map_style_profile(&beatmap),"history":{"id":id,"area":area,"recorded":!view_only && !tap_only,"duplicate":duplicate,"reinspected":duplicate && !view_only && !tap_only,"areaUpdated":area_updated}});
+    let mut result = json!({"summary":analysis.summary,"replay":{"name":name,"playerName":replay.player_name,"client":client,"beatmapHash":replay.beatmap_hash,"mods":replay.mods},"beatmap":{"path":mapfile.path,"client":beatmap_client,"title":beatmap.title,"artist":beatmap.artist,"difficulty":beatmap.difficulty_name,"mode":beatmap.mode},"history":{"id":id,"area":area,"recorded":!view_only && !tap_only,"duplicate":duplicate,"reinspected":duplicate && !view_only && !tap_only,"areaUpdated":area_updated}});
     if tap_only {
         result["tapOnly"] = json!(true);
         result["clickAim"] = json!(analysis.tap_aim);

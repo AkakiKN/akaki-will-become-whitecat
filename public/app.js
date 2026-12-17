@@ -3,7 +3,7 @@
 
   const state = {
     client: 'both', status: null, replays: [], selectedReplay: null,
-    areas: [], analysis: null, mapStyle: null, history: [], recommendation: null
+    areas: [], analysis: null, mapStyle: null, mapStyleHash: null, mapStyles: new Map(), mapStyleLoading: false, mapStyleError: '', history: [], recommendation: null
   };
   let listRequest = 0;
   let replayRangeLoading = false;
@@ -511,7 +511,9 @@
       const title = replay.title || replay.name || 'Untitled map';
       const sourceLabel = {score:'Local score', saved:'Saved export'}[replay.source];
       const artist = [replay.playerName ? `Player: ${replay.playerName}` : 'Player unknown', replay.artist, Number.isFinite(time) ? fmtDate(new Date(time)) : replay.date, clientName(replay.client), sourceLabel].filter(Boolean).join(' · ');
-      row.innerHTML = `<span class="map-thumb ${tint}"><b>${escapeText((title.trim()[0] || '♪').toUpperCase())}</b></span><span class="replay-meta"><span class="replay-title">${escapeText(title)}</span><span class="replay-artist">${escapeText(artist)}</span><span class="replay-difficulty">${escapeText(replay.difficulty || 'Difficulty unavailable')}</span></span><span class="replay-selected-mark" aria-hidden="true">✓</span>`;
+      const style = state.mapStyles.get(String(replay.beatmapHash || '').toLowerCase());
+      const styleLabel = style ? `<span class="replay-difficulty">Pure aim · ${Number(style.aimPct).toFixed(1)}%</span>` : '';
+      row.innerHTML = `<span class="map-thumb ${tint}"><b>${escapeText((title.trim()[0] || '♪').toUpperCase())}</b></span><span class="replay-meta"><span class="replay-title">${escapeText(title)}</span><span class="replay-artist">${escapeText(artist)}</span><span class="replay-difficulty">${escapeText(replay.difficulty || 'Difficulty unavailable')}</span>${styleLabel}</span><span class="replay-selected-mark" aria-hidden="true">✓</span>`;
       row.addEventListener('click', () => selectReplay(replay, row));
       const progress = document.createElement('span');
       progress.className = 'replay-inspect-state hidden';
@@ -1012,10 +1014,12 @@
       if (request !== analysisRequest) return;
       state.selectedReplay = replay;
       state.analysis = response.analysis || response;
-      state.mapStyle = response.mapStyle || null;
+      state.mapStyleHash = String(response.replay?.beatmapHash || '').toLowerCase();
+      state.mapStyle = state.mapStyles.get(state.mapStyleHash) || null;
       inspectedArea = response.history?.area ?? null;
       item.status = 'Aim preview loaded';
       renderAnalysis(state.analysis, response);
+      if (mapStyleEnabled) void refreshCurrentMapStyle();
       renderAreaOverview();
       $('analysisPanel').scrollIntoView({block:'start'});
     } catch (error) {
@@ -1045,6 +1049,8 @@
     renderAreaOverview();
     state.analysis = null;
     state.mapStyle = null;
+    state.mapStyleHash = null;
+    state.mapStyleError = '';
     el.analysisResults.classList.add('hidden');
     el.analyzePrompt.classList.remove('hidden');
     el.analysisTitle.textContent = replay.title || 'Replay breakdown';
@@ -1074,10 +1080,12 @@
       setReplayProgress(replay.path, 'Inspected', 1);
       if (request !== analysisRequest) { checkedRecommendation = null; void loadHistory(); return; }
       state.analysis = response.analysis || response;
-      state.mapStyle = response.mapStyle || null;
+      state.mapStyleHash = String(response.replay?.beatmapHash || '').toLowerCase();
+      state.mapStyle = state.mapStyles.get(state.mapStyleHash) || null;
       inspectedArea = response.history?.area ?? null;
       renderAreaOverview();
       renderAnalysis(state.analysis, response);
+      if (mapStyleEnabled) void refreshCurrentMapStyle();
       checkedRecommendation = null;
       await loadHistory();
       if (request !== analysisRequest) return;
@@ -1107,17 +1115,25 @@
     const card = $('mapStyleCard');
     const metrics = $('mapStyleMetrics');
     metrics.replaceChildren();
-    card.classList.toggle('hidden', !mapStyleEnabled || !profile || !profile.transitions);
-    if (!mapStyleEnabled || !profile || !profile.transitions) return;
-    const percent = value => Number.isFinite(value) ? `${Math.round(value * 100)}%` : '—';
-    const number = (value, digits = 1) => Number.isFinite(value) ? value.toFixed(digits) : '—';
+    card.classList.toggle('hidden', !mapStyleEnabled || !state.analysis);
+    if (!mapStyleEnabled || !state.analysis) return;
+    if (!profile) {
+      const message = document.createElement('p');
+      message.className = 'map-style-unavailable';
+      message.textContent = state.mapStyleLoading ? 'Running the supplied map-style script…' : state.mapStyleError || 'The script could not classify this beatmap.';
+      metrics.appendChild(message);
+      return;
+    }
+    const percent = value => Number.isFinite(value) ? `${Number(value).toFixed(1)}%` : '—';
     const rows = [
-      ['Big jumps', percent(profile.jumpShare), 'Transitions ≥3.5 circle radii'],
-      ['Fast gaps', percent(profile.fastGapShare), 'Transitions ≤180 ms'],
-      ['Sharp turns', percent(profile.sharpTurnShare), 'Large direction changes'],
-      ['Sliders', percent(profile.sliderShare), 'Share of objects'],
-      ['Map pace', `${number(profile.objectsPerMinute, 0)}/min`, 'Objects per minute'],
-      ['Typical spacing', `${number(profile.meanSpacingRadii, 1)}× radius`, 'Average distance between objects'],
+      ['Pure aim share', percent(profile.aimPct), 'Jump % + Aim Control %'],
+      ['Jump', percent(profile.jumpPct), 'From the supplied script'],
+      ['Aim Control', percent(profile.aimControlPct), 'From the supplied script'],
+      ['Alt', percent(profile.altPct), 'From the supplied script'],
+      ['Stream / Burst', percent(profile.streamPct), 'From the supplied script'],
+      ['Tech', percent(profile.techPct), 'From the supplied script'],
+      ['Reading', percent(profile.readingPct), 'From the supplied script'],
+      ['Overall style', String(profile.style || 'Unclassified'), String(profile.mode || 'osu')],
     ];
     for (const [label, value, hint] of rows) {
       const item = document.createElement('div');
@@ -1129,8 +1145,71 @@
       metrics.appendChild(item);
     }
   }
+  async function loadMapStyles(hashes) {
+    const unique = [...new Set(hashes.filter(hash => /^[a-f0-9]{32}$/i.test(hash || '')).map(hash => hash.toLowerCase()))];
+    const missing = unique.filter(hash => !state.mapStyles.has(hash));
+    if (!missing.length) return;
+    const result = await api('/api/map-styles', {
+      method:'POST', signal:AbortSignal.timeout(600000), body:JSON.stringify({hashes:missing}),
+    });
+    for (const [hash, profile] of Object.entries(result.profiles || {})) state.mapStyles.set(hash, profile);
+  }
+  async function selectAimMaps() {
+    if ($('selectAimMaps').disabled) return;
+    const button = $('selectAimMaps');
+    const status = $('aimMapStatus');
+    const threshold = Number($('aimMapThreshold').value);
+    const rows = matchingReplays().map(({replay}) => replay);
+    const hashToRows = new Map();
+    for (const replay of rows) {
+      const hash = String(replay.beatmapHash || '').toLowerCase();
+      if (!/^[a-f0-9]{32}$/.test(hash)) continue;
+      if (!hashToRows.has(hash)) hashToRows.set(hash, []);
+      hashToRows.get(hash).push(replay);
+    }
+    if (!hashToRows.size) {
+      status.textContent = 'No indexed beatmap hashes in the current filters. Widen the filters or rescan your replay folders.';
+      return;
+    }
+    button.disabled = true;
+    status.textContent = `Classifying ${hashToRows.size.toLocaleString()} unique maps with osu!Collections…`;
+    try {
+      await loadMapStyles([...hashToRows.keys()]);
+      const qualifying = new Set([...hashToRows.keys()].filter(hash => {
+        const profile = state.mapStyles.get(hash);
+        return profile?.mode === 'osu' && Number.isFinite(Number(profile.aimPct)) && Number(profile.aimPct) > threshold;
+      }));
+      const selected = rows.filter(replay => qualifying.has(String(replay.beatmapHash || '').toLowerCase()));
+      checkedReplays.clear();
+      for (const replay of selected.slice(0, maxCheckedReplays)) checkedReplays.set(replay.path, replay);
+      renderReplayList();
+      renderRecommendation();
+      updateBatchControls();
+      const unclassified = [...hashToRows.keys()].filter(hash => !state.mapStyles.has(hash)).length;
+      const limited = selected.length > maxCheckedReplays ? ` Capped at ${maxCheckedReplays.toLocaleString()}.` : '';
+      status.textContent = `${checkedReplays.size.toLocaleString()} replays selected from ${qualifying.size.toLocaleString()} maps above ${threshold}% pure aim.${unclassified ? ` ${unclassified.toLocaleString()} maps were unavailable or unclassified.` : ''}${limited}`;
+    } catch (error) {
+      status.textContent = error.message || 'Could not classify maps with the supplied osu!Collections script.';
+    } finally {
+      button.disabled = false;
+    }
+  }
+  async function refreshCurrentMapStyle() {
+    const request = analysisRequest;
+    const hash = state.mapStyleHash;
+    state.mapStyle = hash ? state.mapStyles.get(hash) || null : null;
+    state.mapStyleError = '';
+    state.mapStyleLoading = Boolean(mapStyleEnabled && hash && !state.mapStyle);
+    renderMapStyle(state.mapStyle);
+    if (!state.mapStyleLoading) return;
+    try { await loadMapStyles([hash]); }
+    catch (error) { state.mapStyleError = error.message || 'Could not run the supplied map-style script.'; }
+    if (request !== analysisRequest || hash !== state.mapStyleHash) return;
+    state.mapStyle = state.mapStyles.get(hash) || null;
+    state.mapStyleLoading = false;
+    renderMapStyle(state.mapStyle);
+  }
   function renderAnalysis(analysis, envelope = {}) {
-    state.mapStyle = envelope.mapStyle || state.mapStyle;
     renderMapStyle(state.mapStyle);
     const summary = analysis?.summary || analysis?.metrics || analysis || {};
     const events = Array.isArray(analysis?.events) ? analysis.events : (Array.isArray(analysis?.notes) ? analysis.notes : []);
@@ -2351,7 +2430,14 @@
     mapStyleEnabled = !mapStyleEnabled;
     try { localStorage.setItem(mapStyleSettingKey, String(mapStyleEnabled)); } catch { /* Setting still applies for this session. */ }
     updateMapStyleSetting();
+    if (mapStyleEnabled && state.analysis) void refreshCurrentMapStyle();
   });
+  $('aimMapThreshold').addEventListener('input', () => {
+    const value = Number($('aimMapThreshold').value);
+    $('aimMapThresholdValue').textContent = `Above ${value}%`;
+    $('selectAimMaps').textContent = `Select aim maps above ${value}%`;
+  });
+  $('selectAimMaps').addEventListener('click', selectAimMaps);
   for (const id of comparisonSettingIds) $(id).addEventListener('change', saveComparisonSettings);
   $('checkStrictness').addEventListener('input', applyStrictnessPreset);
   $('checkStrictness').addEventListener('change', saveComparisonSettings);

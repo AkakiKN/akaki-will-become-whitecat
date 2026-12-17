@@ -9,6 +9,7 @@ use tower_http::cors::CorsLayer;
 
 pub mod analyze;
 pub mod history;
+pub mod map_styles;
 pub mod replays;
 pub mod settings;
 
@@ -35,6 +36,7 @@ pub async fn serve(listener: TcpListener) -> anyhow::Result<()> {
         .route("/api/history", get(history::history))
         .route("/api/history/recent-session", get(history::recent_session))
         .route("/api/compare", post(history::compare))
+        .route("/api/map-styles", post(map_styles::analyze_styles))
         .route("/api/rescan", post(replays::rescan))
         .route(
             "/api/import/recommendations",

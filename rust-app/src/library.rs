@@ -795,6 +795,53 @@ pub fn find_beatmap_by_md5(root: &Path, wanted: &str) -> Result<Option<BeatmapFi
     Ok(None)
 }
 
+/// Resolve many content MD5s in one walk. Used by the optional map-style
+/// filter so lazer's content store is scanned once rather than once per map.
+pub fn find_beatmaps_by_md5(
+    root: &Path,
+    wanted: &std::collections::HashSet<String>,
+) -> Result<std::collections::HashMap<String, BeatmapFile>> {
+    let mut remaining: std::collections::HashSet<String> = wanted.iter()
+        .map(|hash| hash.trim().to_ascii_lowercase())
+        .filter(|hash| hash.len() == 32 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .collect();
+    let mut found = std::collections::HashMap::new();
+    if remaining.is_empty() || !root.is_dir() { return Ok(found); }
+    for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(std::result::Result::ok) {
+        if !entry.file_type().is_file() { continue; }
+        let path = entry.path();
+        let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("");
+        let matched = if extension.eq_ignore_ascii_case("osu") {
+            cached_osu_md5(path).filter(|hash| remaining.contains(hash))
+        } else if extension.is_empty() && path.file_name().is_some_and(|name| {
+            let name = name.to_string_lossy();
+            name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+        }) {
+            let mut file = match fs::File::open(path) { Ok(file) => file, Err(_) => continue };
+            let mut prefix = [0u8; 32];
+            use std::io::Read;
+            let read = match file.read(&mut prefix) { Ok(read) => read, Err(_) => continue };
+            if prefix[..read].starts_with(b"osu file format v") {
+                cached_osu_md5(path).filter(|hash| remaining.contains(hash))
+            } else { None }
+        } else { None };
+        if let Some(hash) = matched {
+            let Ok(metadata) = fs::metadata(path) else { continue };
+            let modified_ns = metadata.modified().ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|time| time.as_nanos()).unwrap_or(0);
+            if let Ok(mut cache) = BEATMAP_PATH_CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new())).lock() {
+                if cache.len() >= 10_000 { cache.clear(); }
+                cache.insert((root.to_path_buf(), hash.clone()), CachedBeatmapPath { path:path.to_path_buf(), size:metadata.len(), modified_ns });
+            }
+            remaining.remove(&hash);
+            found.insert(hash.clone(), BeatmapFile { path:path.to_path_buf(), md5:hash });
+            if remaining.is_empty() { break; }
+        }
+    }
+    Ok(found)
+}
+
 pub fn find_indexed_stable_beatmap(root: &Path, wanted: &str) -> Option<BeatmapFile> {
     let entry = stable_db_entry(root, wanted)?;
     let path = root.join("Songs").join(entry.relative_path);
