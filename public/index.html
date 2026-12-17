@@ -19,9 +19,11 @@
 
       <div class="side-label">WORKSPACE</div>
       <nav class="side-nav" aria-label="Main navigation">
-        <button class="nav-item active" id="replayNav" type="button"><span class="nav-icon">◉</span>Replay lab<span class="nav-pip"></span></button>
+        <button class="nav-item active" id="replayNav" type="button" aria-current="page"><span class="nav-icon">◉</span>Replay lab<span class="nav-pip"></span></button>
         <button class="nav-item" id="importNav" type="button"><span class="nav-icon">⇧</span>Import replays</button>
+        <button class="nav-item" id="stabilityNav" type="button"><span class="nav-icon">⌁</span>Aim stability</button>
         <button class="nav-item" id="areasNav" type="button"><span class="nav-icon">⌗</span>Tablet areas</button>
+        <button class="nav-item" id="settingsNav" type="button"><span class="nav-icon">⚙</span>Settings</button>
       </nav>
 
       <div class="sidebar-bottom">
@@ -36,26 +38,15 @@
 
     <main class="main-content">
       <header class="topbar">
-        <div class="breadcrumbs"><span>Workspace</span><i>/</i><b>Replay lab</b></div>
+          <div class="breadcrumbs"><span>Workspace</span><i>/</i><b id="activePageName">Replay lab</b></div>
         <div class="top-actions">
           <span class="connection" id="connection"><i></i><span>Connecting to local app</span></span>
-          <div class="ui-scale-controls" role="group" aria-label="App size">
-            <button type="button" id="uiScaleDown" aria-label="Make everything smaller" title="Make everything smaller">A−</button>
-            <output id="uiScaleValue" aria-live="polite">100%</output>
-            <button type="button" id="uiScaleUp" aria-label="Make everything bigger" title="Make everything bigger">A+</button>
-          </div>
           <button class="icon-button" id="refreshButton" title="Refresh replay library" aria-label="Refresh replay library">⟳</button>
           <div class="avatar">O</div>
         </div>
       </header>
 
       <div class="page-wrap">
-        <nav class="workspace-tabs" aria-label="Replay analysis views">
-          <button type="button" id="replayViewButton" aria-pressed="true" aria-controls="replayView">Replay lab</button>
-          <button type="button" id="importViewButton" aria-pressed="false" aria-controls="importView">Import replays</button>
-          <button type="button" id="stabilityViewButton" aria-pressed="false" aria-controls="stabilityView">Aim stability</button>
-          <button type="button" id="areaViewButton" aria-pressed="false" aria-controls="areaView">Tablet areas</button>
-        </nav>
         <div id="replayView">
         <section class="page-heading">
           <div>
@@ -103,13 +94,13 @@
               <span>Player in replay</span>
               <select id="replayPlayerFilter"><option value="all">All players</option></select>
             </label>
-            <div class="filter-row"><span id="clientFolderLabel">BOTH CLIENTS</span><span class="filter-divider"></span><span id="folderState">Detecting folders</span><button type="button" class="path-action hidden" id="pathButton">Set folder</button><button type="button" class="path-action" id="stablePathButton">Set stable folder</button><button type="button" class="path-action" id="lazerPathButton">Set lazer folder</button></div>
             <section class="replay-batch" aria-label="Compare selected replays">
               <div class="replay-batch-actions">
                 <button type="button" id="compareReplays" disabled>Inspect selected plays</button>
                 <button type="button" id="clearCheckedReplays" disabled>Clear</button>
               </div>
               <p class="batch-area" id="inspectionAreaStatus">Choose your tablet area before inspecting.</p>
+              <p class="batch-help">Select up to 5,000 plays. Large batches take longer; progress shows the active replay.</p>
               <p id="replayBatchStatus" role="status">Check the plays you want to compare. Click a title to inspect it.</p>
               <progress id="replayBatchProgress" class="hidden" aria-label="Selected replays inspected" value="0" max="1"></progress>
             </section>
@@ -242,35 +233,9 @@
               <p id="tabletAreaChange"></p>
               <p id="areaSuggestionDetails" aria-live="polite">Inspect replays to get a suggestion.</p>
               <p id="areaEvidenceCount"></p>
-                <p id="areaEvidenceNote">Suggestions use plays inspected in this session and the area entered for them. The checks below control how much evidence is required.</p>
+              <p id="areaEvidenceNote">Suggestions use plays inspected in this session and the area entered for them. Change suggestion rules in Settings.</p>
               <button type="button" class="suggest-area-button" id="suggestFromHistory">Suggest area from this session</button>
               <p id="areaSuggestionStatus" role="status"></p>
-              <details class="comparison-settings">
-                <summary>Suggestion check settings</summary>
-                <p>Lower strictness allows more suggestions with less evidence. Higher strictness needs more plays and stronger agreement.</p>
-                <label class="comparison-strictness" for="checkStrictness">
-                  <span><strong>More suggestions</strong><output id="checkStrictnessLabel">Balanced</output><strong>More certain</strong></span>
-                  <input id="checkStrictness" type="range" min="1" max="5" step="1" value="3" aria-label="Suggestion strictness">
-                </label>
-                <label class="measured-resize-toggle" for="useMeasuredResize">
-                  <input id="useMeasuredResize" type="checkbox" checked>
-                  <span><strong>Use measured resize percentage</strong><small>Off uses the original fixed 5% change.</small></span>
-                </label>
-                <details class="comparison-advanced">
-                  <summary>Adjust individual checks</summary>
-                  <div class="comparison-settings-grid">
-                    <label>Measured positions per replay<input id="checkMinSamples" type="number" min="1" max="100" value="5"></label>
-                    <label>Cursor coverage per replay (%)<input id="checkMinCoverage" type="number" min="5" max="95" value="40"></label>
-                    <label>Comparable replays<input id="checkMinPlays" type="number" min="1" max="50" value="3"></label>
-                    <label>Directional stops per replay<input id="checkMinStopsPerPlay" type="number" min="1" max="1000" value="5"></label>
-                    <label>Directional stops total<input id="checkMinTotalStops" type="number" min="1" max="5000" value="30"></label>
-                    <label>Same-direction share (%)<input id="checkMinDirectionShare" type="number" min="50" max="95" value="60"></label>
-                    <label>Replays agreeing (%)<input id="checkMinAgreement" type="number" min="50" max="100" value="75"></label>
-                  </div>
-                </details>
-                <button type="button" class="subtle-button" id="resetComparisonSettings">Reset to balanced</button>
-                <p id="comparisonSettingsStatus" role="status">Balanced: 3 replays, 30 directional stops, 60% same-direction share, 75% replay agreement.</p>
-              </details>
             </article>
           </div>
           <div id="areaEditorSlot"></div>
@@ -282,6 +247,57 @@
             <select id="stabilityRepeatCount"><option value="1">1 replay</option><option value="2">2 replays</option><option value="3" selected>3 replays</option><option value="5">5 replays</option></select>
           </label>
           <div class="stability-results" id="stabilityResults"></div>
+        </section>
+        <section id="settingsView" class="hidden settings-view" aria-labelledby="settingsTitle">
+          <section class="page-heading">
+            <div><div class="eyebrow"><span class="eyebrow-line"></span> APP PREFERENCES</div><h1 id="settingsTitle">Settings</h1><p class="subtitle">Set up the app once. Your replay and area tools use these preferences.</p></div>
+          </section>
+          <div class="settings-grid">
+            <section class="panel settings-panel" aria-labelledby="folderSettingsTitle">
+              <div class="section-kicker">OSU! CLIENTS</div><h2 id="folderSettingsTitle">Game folders</h2>
+              <p>The app checks these folders for beatmaps and replays. Most installs are detected automatically.</p>
+              <div class="settings-folder-status"><strong id="clientFolderLabel">BOTH CLIENTS</strong><span id="folderState">Detecting folders</span></div>
+              <div class="settings-actions">
+                <button type="button" class="path-action hidden" id="pathButton">Set selected client folder</button>
+                <button type="button" class="path-action" id="stablePathButton">Set osu!stable folder</button>
+                <button type="button" class="path-action" id="lazerPathButton">Set osu!lazer folder</button>
+              </div>
+            </section>
+            <section class="panel settings-panel" aria-labelledby="displaySettingsTitle">
+              <div class="section-kicker">ACCESSIBILITY</div><h2 id="displaySettingsTitle">Display size</h2>
+              <p>Make the app easier to read. Your choice is saved on this PC.</p>
+              <div class="settings-scale-controls" role="group" aria-label="App display size">
+                <button type="button" id="uiScaleDown" aria-label="Make everything smaller" title="Make everything smaller">A− Smaller</button>
+                <output id="uiScaleValue" aria-live="polite">100%</output>
+                <button type="button" id="uiScaleUp" aria-label="Make everything bigger" title="Make everything bigger">A+ Bigger</button>
+              </div>
+            </section>
+            <section class="panel settings-panel settings-comparison" aria-labelledby="comparisonSettingsTitle">
+              <div class="section-kicker">AREA SUGGESTIONS</div><h2 id="comparisonSettingsTitle">How much evidence is enough?</h2>
+              <p>Choose whether suggestions need fewer replays or stronger agreement. These rules apply to local and imported replays.</p>
+              <label class="comparison-strictness" for="checkStrictness">
+                <span><strong>More suggestions</strong><output id="checkStrictnessLabel">Balanced</output><strong>More certain</strong></span>
+                <input id="checkStrictness" type="range" min="1" max="5" step="1" value="3" aria-label="Suggestion strictness">
+              </label>
+              <label class="measured-resize-toggle" for="useMeasuredResize">
+                <input id="useMeasuredResize" type="checkbox" checked>
+                <span><strong>Use measured resize percentage</strong><small>Off uses the original fixed 5% change.</small></span>
+              </label>
+              <details class="comparison-advanced">
+                <summary>Adjust individual checks</summary>
+                <div class="comparison-settings-grid">
+                  <label>Measured positions per replay<input id="checkMinSamples" type="number" min="1" max="100" value="5"></label>
+                  <label>Cursor coverage per replay (%)<input id="checkMinCoverage" type="number" min="5" max="95" value="40"></label>
+                  <label>Comparable replays<input id="checkMinPlays" type="number" min="1" max="50" value="3"></label>
+                  <label>Directional stops per replay<input id="checkMinStopsPerPlay" type="number" min="1" max="1000" value="5"></label>
+                  <label>Directional stops total<input id="checkMinTotalStops" type="number" min="1" max="5000" value="30"></label>
+                  <label>Same-direction share (%)<input id="checkMinDirectionShare" type="number" min="50" max="95" value="60"></label>
+                  <label>Replays agreeing (%)<input id="checkMinAgreement" type="number" min="50" max="100" value="75"></label>
+                </div>
+              </details>
+              <div class="settings-actions settings-comparison-actions"><button type="button" class="subtle-button" id="resetComparisonSettings">Reset to balanced</button><p id="comparisonSettingsStatus" role="status">Balanced: 3 replays, 30 directional stops, 60% same-direction share, 75% replay agreement.</p></div>
+            </section>
+          </div>
         </section>
         <section id="tapFlowView" class="hidden" aria-labelledby="tapFlowTitle">
           <h1 id="tapFlowTitle">Tap <span>flow</span></h1>

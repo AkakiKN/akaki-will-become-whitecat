@@ -26,7 +26,8 @@ The installer is written under `rust-app/target/release/bundle/nsis/`. This sour
 - Choose both clients or filter to one, set the replay date range, select plays, then inspect them.
 - Use Import replays to inspect chosen `.osr` files. Imported player profiles are kept separate.
 - Enter the tablet area used for the selected plays before inspecting. Replay files do not store historical tablet-driver settings.
-- In Tablet areas, turn off **Use measured resize percentage** to restore the original fixed 5% area adjustment.
+- In Settings, turn off **Use measured resize percentage** to restore the original fixed 5% area adjustment. Settings also contains folder paths, display size, and comparison strictness.
+- Select up to 5,000 replays per inspection batch. Large batches take longer; the replay list shows progress as they are analyzed.
 
 ## Analysis notes
 

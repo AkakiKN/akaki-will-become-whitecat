@@ -15,7 +15,7 @@
   const replayProgress = new Map();
   const progressElements = new Map();
   const replayCheckboxes = new Map();
-  const maxCheckedReplays = 1000;
+  const maxCheckedReplays = 5000;
   const replayPageSize = 300;
   let visibleReplayLimit = replayPageSize;
   let comparing = false;
@@ -600,7 +600,7 @@
         if (response.history?.id) {
           sessionRecommendationRequest++;
           sessionInspectedIds.add(response.history.id);
-          persistSessionInspectedIds();
+          if (options.recordSession !== false) persistSessionInspectedIds();
           rememberStabilityReplay(response, replay);
         }
         return response;
@@ -646,8 +646,8 @@
       !hasUnselectedReplayInRange();
     if (comparing && !message) return;
     $('replayBatchStatus').textContent = message || (count
-      ? `${count.toLocaleString()} checked. Selection persists across filters; the per-batch limit is 1,000.`
-      : 'Select plays to compare. Selection persists across filters; the per-batch limit is 1,000.');
+      ? `${count.toLocaleString()} checked. Selection persists across filters; up to 5,000 plays per batch.`
+      : 'Select plays to compare. Selection persists across filters; up to 5,000 plays per batch.');
   }
   function checkReplaysInRange() {
     if (comparing) return;
@@ -696,13 +696,16 @@
         updateBatchControls(`${completed} of ${plays.length} processed · ${replay.title || replay.name}`);
         setReplayProgress(replay.path, 'Inspecting…', null);
         try {
-          const result = await inspectReplay(replay, area, {summaryOnly:true});
+          const result = await inspectReplay(replay, area, {summaryOnly:true,recordSession:false});
           if (!Object.hasOwn(result.summary ?? {}, 'aimSpreadAlong')) {
             throw Object.assign(new Error('This replay service is running an older analyzer. Your replays are still checked. Retry once the updated preview is running.'), {
               code:'STABILITY_ANALYZER_OUTDATED',
             });
           }
-          if (result.history?.id) ids.push(result.history.id);
+          if (result.history?.id) {
+            ids.push(result.history.id);
+            sessionInspectedIds.add(result.history.id);
+          }
           setReplayProgress(replay.path, 'Inspected · click to view', 1);
         } catch (error) {
           if (error.code === 'LOCAL_REQUEST_FAILED') {
@@ -733,6 +736,7 @@
         for (const replay of retry) await inspectOne(replay);
       }
       for (const replay of waiting) setReplayProgress(replay.path, 'Map scan still running. Inspect again after the map appears.', 0);
+      persistSessionInspectedIds();
       const result = await api('/api/compare', {method:'POST', body:JSON.stringify({ids})});
       checkedRecommendation = result;
       sessionRecommendation = result;
@@ -751,6 +755,7 @@
         message = error.message;
       }
     } finally {
+      persistSessionInspectedIds();
       comparing = false;
       if (!$('stabilityView').classList.contains('hidden')) renderStability();
       for (const replay of plays) {
@@ -2253,19 +2258,21 @@
     $('importView').classList.toggle('hidden', view !== 'imports');
     $('stabilityView').classList.toggle('hidden', view !== 'stability');
     $('tapFlowView').classList.toggle('hidden', view !== 'tap-flow');
-    $('stabilityViewButton').setAttribute('aria-pressed', String(view === 'stability'));
     if (view === 'tap-flow') {
       updateTapControls();
       if (!tapLab.loaded || tapLab.scanning) void loadTapReplays();
     }
     if (view === 'stability') renderStability();
     $('areaView').classList.toggle('hidden', view !== 'areas');
-    $('replayViewButton').setAttribute('aria-pressed', String(view === 'replays'));
-    $('importViewButton').setAttribute('aria-pressed', String(view === 'imports'));
-    $('areaViewButton').setAttribute('aria-pressed', String(view === 'areas'));
-    $('replayNav').classList.toggle('active', view === 'replays');
-    $('importNav').classList.toggle('active', view === 'imports');
-    $('areasNav').classList.toggle('active', view === 'areas');
+    $('settingsView').classList.toggle('hidden', view !== 'settings');
+    const navigation = {replays:'replayNav',imports:'importNav',stability:'stabilityNav',areas:'areasNav',settings:'settingsNav'};
+    for (const [name,id] of Object.entries(navigation)) {
+      const button = $(id);
+      button.classList.toggle('active', view === name);
+      if (view === name) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    }
+    $('activePageName').textContent = ({replays:'Replay lab',imports:'Import replays',stability:'Aim stability',areas:'Tablet areas',settings:'Settings'})[view] || 'Replay lab';
     if (view === 'areas') $('areaEditorSlot').append(areaEditor);
     else if (view === 'tap-flow') $('tapAreaEditorSlot').append(areaEditor);
     else areaEditorHome.after(areaEditor);
@@ -2276,10 +2283,11 @@
     renderAreaOverview();
     window.scrollTo(0, 0);
   }
-  $('replayViewButton').addEventListener('click', () => showWorkspaceView('replays'));
-  $('importViewButton').addEventListener('click', () => showWorkspaceView('imports'));
-  $('stabilityViewButton').addEventListener('click', () => showWorkspaceView('stability'));
-  $('areaViewButton').addEventListener('click', () => showWorkspaceView('areas'));
+  $('replayNav').addEventListener('click', () => showWorkspaceView('replays'));
+  $('importNav').addEventListener('click', () => showWorkspaceView('imports'));
+  $('stabilityNav').addEventListener('click', () => showWorkspaceView('stability'));
+  $('areasNav').addEventListener('click', () => showWorkspaceView('areas'));
+  $('settingsNav').addEventListener('click', () => showWorkspaceView('settings'));
   for (const id of comparisonSettingIds) $(id).addEventListener('change', saveComparisonSettings);
   $('checkStrictness').addEventListener('input', applyStrictnessPreset);
   $('checkStrictness').addEventListener('change', saveComparisonSettings);
@@ -2301,9 +2309,6 @@
       status.textContent = error.message || 'Could not calculate the suggestion. Try again when the app reconnects.';
     } finally { button.disabled = false; }
   });
-  $('areasNav').addEventListener('click', () => showWorkspaceView('areas'));
-  $('importNav').addEventListener('click', () => showWorkspaceView('imports'));
-  $('replayNav').addEventListener('click', () => showWorkspaceView('replays'));
   document.addEventListener('keydown', event => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); el.searchInput.focus(); }
     if (event.key === 'Escape' && document.activeElement === el.searchInput) { el.searchInput.value = ''; renderReplayList(); el.searchInput.blur(); }

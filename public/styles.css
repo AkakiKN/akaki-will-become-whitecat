@@ -266,7 +266,28 @@ body{overflow-x:hidden}
 .comparison-advanced {margin:10px 0;padding:8px 0;border-top:1px solid #303139}
 .comparison-advanced summary {color:#c9c7d2;font-size:12px}
 .comparison-settings #resetComparisonSettings {min-height:32px;padding:5px 9px;border:1px solid #454650;border-radius:6px;background:#24252c;color:#f4f2f8;font:inherit;cursor:pointer}
+.settings-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+.settings-panel {padding:18px;min-width:0}
+.settings-panel h2 {margin-top:5px;font-size:17px}
+.settings-panel > p {margin:9px 0;color:#a6a4b0;font-size:13px;line-height:1.55}
+.settings-folder-status {display:grid;gap:6px;margin:14px 0;padding:11px;border:1px solid #33343c;border-radius:8px;background:#131418}
+.settings-folder-status strong {font-size:11px;letter-spacing:.7px;color:#c9c7d2}
+.settings-folder-status span {overflow-wrap:anywhere;color:#f0eff5;font-size:13px;line-height:1.45}
+.settings-actions {display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+.settings-actions .path-action {margin-left:0;padding:9px 11px;border:1px solid #454650;border-radius:7px;background:#22232a;color:#f2f1f6;font-size:12px}
+.settings-actions .path-action:hover {border-color:#855065;color:#fff}
+.settings-scale-controls {display:flex;align-items:center;gap:9px;margin-top:16px;padding:10px;border:1px solid #35363e;border-radius:9px;background:#131418}
+.settings-scale-controls button {min-width:110px;height:48px;padding:0 12px;border:1px solid #51525d;border-radius:7px;background:#292a32;color:#fff;font-size:15px;font-weight:700;cursor:pointer}
+.settings-scale-controls button:disabled {opacity:.55;cursor:default}
+.settings-scale-controls output {min-width:58px;text-align:center;color:#fff;font-size:17px;font-weight:750;font-variant-numeric:tabular-nums}
+.settings-comparison {grid-column:1 / -1}
+.settings-comparison .comparison-advanced {border-top:1px solid #303139}
+.settings-comparison #resetComparisonSettings {min-height:38px;padding:7px 12px;border:1px solid #454650;border-radius:7px;background:#24252c;color:#f4f2f8;font:inherit;cursor:pointer}
+.settings-comparison-actions {justify-content:space-between}
+.settings-comparison-actions p {margin:0;color:#9e9fa8;font-size:12px;line-height:1.45}
+.batch-help {margin:6px 0 10px;color:#858690;font-size:11px;line-height:1.45}
 #areaEditorSlot {max-width:680px}
+@media(max-width:800px){.settings-grid{grid-template-columns:1fr}.settings-comparison{grid-column:auto}.settings-scale-controls{flex-wrap:wrap}.settings-comparison-actions{align-items:flex-start;flex-direction:column}}
 
 .tablet-diagram {
   display:grid;

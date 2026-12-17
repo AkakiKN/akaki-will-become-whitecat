@@ -41,7 +41,7 @@ pub async fn recent_session(State(state): State<Arc<AppState>>) -> Json<Value> {
             latest_batch.clear();
         }
         latest_batch.push((time, id));
-        if latest_batch.len() > 1000 {
+        if latest_batch.len() > 5000 {
             latest_batch.remove(0);
         }
         previous = Some(time);
