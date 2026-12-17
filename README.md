@@ -4,7 +4,7 @@ Akaki will Become WhiteCat with this is a Windows replay analysis app for **osu!
 
 ## Start the app
 
-1. Download the latest `Akaki-Will-Become-WhiteCat` installer from [GitHub Releases](https://github.com/AkakiKN/orbit-aim-coach/releases).
+1. Download the latest `Akaki-Will-Become-WhiteCat` installer from [GitHub Releases](https://github.com/AkakiKN/akaki-will-become-whitecat/releases).
 2. Run the installer and open **Akaki will Become WhiteCat with this** from the Start menu or desktop.
 
 The installer targets 64-bit Windows 10 and 11. The app includes its runtime and opens in its own window. The installer is unsigned, so Windows may show an unrecognized publisher prompt.
