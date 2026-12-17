@@ -149,6 +149,10 @@
                   <article class="metric-card metric-aim"><div class="metric-label"><span class="metric-icon">↗</span> LANDING ERROR</div><div class="metric-value" id="aimValue">—</div><div class="metric-caption" id="aimCaption">Mean distance from target center at cursor stop</div></article>
                   <article class="metric-card metric-overshoot"><div class="metric-label"><span class="metric-icon">⌁</span> TRAJECTORY OUTCOMES</div><div class="metric-value pattern-value" id="patternValue">—</div><div class="metric-caption" id="patternCaption">Over 0 · Under 0 · Centered 0 · Entered 0 · No entry 0 · Side-offset flags 0 · Uncertain 0</div></article>
                 </div>
+                <section id="mapStyleCard" class="map-style-card hidden" aria-labelledby="mapStyleTitle">
+                  <div class="result-detail-head"><div><strong id="mapStyleTitle">Map style context</strong><span>Describes chart patterns; it doesn't affect your area recommendation.</span></div></div>
+                  <div id="mapStyleMetrics" class="map-style-metrics"></div>
+                </section>
                 <div class="result-details">
                   <div class="result-detail-head"><div><strong>Cursor landing signature</strong><span id="aimDetailSub">Each dot is the measured cursor stop relative to its target.</span></div><span class="sample-count" id="sampleCount">0 trajectories</span></div>
                   <div class="signature-view">
@@ -272,6 +276,11 @@
                 <output id="uiScaleValue" aria-live="polite">100%</output>
                 <button type="button" id="uiScaleUp" aria-label="Make everything bigger" title="Make everything bigger">A+ Bigger</button>
               </div>
+            </section>
+            <section class="panel settings-panel" aria-labelledby="mapStyleSettingsTitle">
+              <div class="section-kicker">OPTIONAL REPLAY CONTEXT</div><h2 id="mapStyleSettingsTitle">Map style details</h2>
+              <p>Show chart spacing, rhythm density, and turn patterns beside replay aim results. This describes the map, not your aim skill.</p>
+              <div class="settings-actions"><span id="mapStyleSettingStatus" role="status">Off</span><button type="button" class="subtle-button" id="mapStyleToggle" aria-pressed="false">Enable</button></div>
             </section>
             <section class="panel settings-panel settings-comparison" aria-labelledby="comparisonSettingsTitle">
               <div class="section-kicker">AREA SUGGESTIONS</div><h2 id="comparisonSettingsTitle">How much evidence is enough?</h2>

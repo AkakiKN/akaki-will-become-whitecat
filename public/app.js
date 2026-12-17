@@ -3,7 +3,7 @@
 
   const state = {
     client: 'both', status: null, replays: [], selectedReplay: null,
-    areas: [], analysis: null, history: [], recommendation: null
+    areas: [], analysis: null, mapStyle: null, history: [], recommendation: null
   };
   let listRequest = 0;
   let replayRangeLoading = false;
@@ -11,6 +11,9 @@
   let analysisRequest = 0;
   let historyRequest = 0;
   const $ = (id) => document.getElementById(id);
+  const mapStyleSettingKey = 'whitecat-map-style-context-v1';
+  let mapStyleEnabled = false;
+  try { mapStyleEnabled = localStorage.getItem(mapStyleSettingKey) === 'true'; } catch { /* Optional display preference. */ }
   const checkedReplays = new Map();
   const replayProgress = new Map();
   const progressElements = new Map();
@@ -1009,6 +1012,7 @@
       if (request !== analysisRequest) return;
       state.selectedReplay = replay;
       state.analysis = response.analysis || response;
+      state.mapStyle = response.mapStyle || null;
       inspectedArea = response.history?.area ?? null;
       item.status = 'Aim preview loaded';
       renderAnalysis(state.analysis, response);
@@ -1040,6 +1044,7 @@
     inspectedArea = null;
     renderAreaOverview();
     state.analysis = null;
+    state.mapStyle = null;
     el.analysisResults.classList.add('hidden');
     el.analyzePrompt.classList.remove('hidden');
     el.analysisTitle.textContent = replay.title || 'Replay breakdown';
@@ -1069,6 +1074,7 @@
       setReplayProgress(replay.path, 'Inspected', 1);
       if (request !== analysisRequest) { checkedRecommendation = null; void loadHistory(); return; }
       state.analysis = response.analysis || response;
+      state.mapStyle = response.mapStyle || null;
       inspectedArea = response.history?.area ?? null;
       renderAreaOverview();
       renderAnalysis(state.analysis, response);
@@ -1097,7 +1103,35 @@
       if (error.code === 'LOCAL_REQUEST_FAILED') scheduleReconnect();
     }
   }
+  function renderMapStyle(profile) {
+    const card = $('mapStyleCard');
+    const metrics = $('mapStyleMetrics');
+    metrics.replaceChildren();
+    card.classList.toggle('hidden', !mapStyleEnabled || !profile || !profile.transitions);
+    if (!mapStyleEnabled || !profile || !profile.transitions) return;
+    const percent = value => Number.isFinite(value) ? `${Math.round(value * 100)}%` : '—';
+    const number = (value, digits = 1) => Number.isFinite(value) ? value.toFixed(digits) : '—';
+    const rows = [
+      ['Big jumps', percent(profile.jumpShare), 'Transitions ≥3.5 circle radii'],
+      ['Fast gaps', percent(profile.fastGapShare), 'Transitions ≤180 ms'],
+      ['Sharp turns', percent(profile.sharpTurnShare), 'Large direction changes'],
+      ['Sliders', percent(profile.sliderShare), 'Share of objects'],
+      ['Map pace', `${number(profile.objectsPerMinute, 0)}/min`, 'Objects per minute'],
+      ['Typical spacing', `${number(profile.meanSpacingRadii, 1)}× radius`, 'Average distance between objects'],
+    ];
+    for (const [label, value, hint] of rows) {
+      const item = document.createElement('div');
+      item.className = 'map-style-metric';
+      const title = document.createElement('span'); title.textContent = label;
+      const strong = document.createElement('strong'); strong.textContent = value;
+      const detail = document.createElement('small'); detail.textContent = hint;
+      item.append(title, strong, detail);
+      metrics.appendChild(item);
+    }
+  }
   function renderAnalysis(analysis, envelope = {}) {
+    state.mapStyle = envelope.mapStyle || state.mapStyle;
+    renderMapStyle(state.mapStyle);
     const summary = analysis?.summary || analysis?.metrics || analysis || {};
     const events = Array.isArray(analysis?.events) ? analysis.events : (Array.isArray(analysis?.notes) ? analysis.notes : []);
     const warnings = Array.isArray(analysis?.warnings) ? analysis.warnings : [];
@@ -2306,6 +2340,18 @@
   $('stabilityNav').addEventListener('click', () => showWorkspaceView('stability'));
   $('areasNav').addEventListener('click', () => showWorkspaceView('areas'));
   $('settingsNav').addEventListener('click', () => showWorkspaceView('settings'));
+  function updateMapStyleSetting() {
+    $('mapStyleToggle').setAttribute('aria-pressed', String(mapStyleEnabled));
+    $('mapStyleToggle').textContent = mapStyleEnabled ? 'Disable' : 'Enable';
+    $('mapStyleSettingStatus').textContent = mapStyleEnabled ? 'On' : 'Off';
+    renderMapStyle(state.mapStyle);
+  }
+  updateMapStyleSetting();
+  $('mapStyleToggle').addEventListener('click', () => {
+    mapStyleEnabled = !mapStyleEnabled;
+    try { localStorage.setItem(mapStyleSettingKey, String(mapStyleEnabled)); } catch { /* Setting still applies for this session. */ }
+    updateMapStyleSetting();
+  });
   for (const id of comparisonSettingIds) $(id).addEventListener('change', saveComparisonSettings);
   $('checkStrictness').addEventListener('input', applyStrictnessPreset);
   $('checkStrictness').addEventListener('change', saveComparisonSettings);

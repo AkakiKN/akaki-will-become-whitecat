@@ -440,3 +440,10 @@ body{overflow-x:hidden}
 .map-aim-point.is-over .map-cursor-dot {fill:#ff7995}
 .map-aim-point.is-under .map-cursor-dot {fill:#92aaff}
 .map-aim-point.is-centered .map-cursor-dot {fill:#9ad9bf}
+.map-style-card {margin:14px 0;padding:16px;border:1px solid #30313a;border-radius:12px;background:#15161a}
+.map-style-card .result-detail-head {margin-bottom:12px}
+.map-style-metrics {display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px}
+.map-style-metric {display:grid;gap:4px;padding:10px;border:1px solid #2d2e35;border-radius:8px;background:#1a1b20}
+.map-style-metric span {font-size:11px;color:#b9b8c1}
+.map-style-metric strong {font-size:18px;color:#fff}
+.map-style-metric small {font-size:10px;color:#81828c;line-height:1.35}
