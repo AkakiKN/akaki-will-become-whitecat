@@ -1,0 +1,227 @@
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+#[derive(Clone, Copy, Debug)]
+pub struct RecommendationSettings {
+    pub min_samples_per_play: usize,
+    pub min_coverage: f64,
+    pub min_plays: usize,
+    pub min_stops_per_play: usize,
+    pub min_total_stops: usize,
+    pub min_direction_share: f64,
+    pub min_play_agreement: f64,
+}
+
+impl Default for RecommendationSettings {
+    fn default() -> Self {
+        Self { min_samples_per_play: 5, min_coverage: 0.40, min_plays: 3,
+            min_stops_per_play: 5, min_total_stops: 30,
+            min_direction_share: 0.60, min_play_agreement: 0.75 }
+    }
+}
+
+impl RecommendationSettings {
+    pub fn from_value(value: &Value) -> Self {
+        let defaults = Self::default();
+        let count = |key: &str, fallback: usize, min: usize, max: usize| {
+            value[key].as_u64().map(|n| n as usize).unwrap_or(fallback).clamp(min, max)
+        };
+        let share = |key: &str, fallback: f64, min: f64, max: f64| {
+            value[key].as_f64().filter(|n| n.is_finite()).unwrap_or(fallback).clamp(min, max)
+        };
+        Self {
+            min_samples_per_play: count("minSamplesPerPlay", defaults.min_samples_per_play, 1, 100),
+            min_coverage: share("minCoverage", defaults.min_coverage, 0.05, 0.95),
+            min_plays: count("minPlays", defaults.min_plays, 1, 50),
+            min_stops_per_play: count("minStopsPerPlay", defaults.min_stops_per_play, 1, 1000),
+            min_total_stops: count("minTotalStops", defaults.min_total_stops, 1, 5000),
+            min_direction_share: share("minDirectionShare", defaults.min_direction_share, 0.50, 0.95),
+            min_play_agreement: share("minPlayAgreement", defaults.min_play_agreement, 0.50, 1.0),
+        }
+    }
+}
+
+fn num(row: &Value, key: &str) -> f64 {
+    row[key].as_f64().unwrap_or(f64::NAN)
+}
+fn median(mut values: Vec<f64>) -> Option<f64> {
+    values.retain(|v| v.is_finite());
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_by(f64::total_cmp);
+    let mid = values.len() / 2;
+    Some(if values.len() % 2 == 0 {
+        (values[mid - 1] + values[mid]) / 2.0
+    } else {
+        values[mid]
+    })
+}
+fn client_group(row: &Value) -> Option<&'static str> {
+    match row["client"].as_str()? {
+        "stable" | "osu!stable" => Some("osu!stable"),
+        "lazer" | "osu!lazer" => Some("osu!lazer"),
+        _ => None,
+    }
+}
+
+/// A deliberately conservative recommendation: only repeated same-player,
+/// client, and area evidence can produce a 5% trial. Different maps and mods
+/// are valid evidence, as long as they remain the same osu! client.
+pub fn make_recommendation(history: &[Value]) -> Value {
+    make_recommendation_with_settings(history, RecommendationSettings::default())
+}
+
+pub fn make_recommendation_with_settings(history: &[Value], settings: RecommendationSettings) -> Value {
+    let eligible: Vec<&Value> = history
+        .iter()
+        .filter(|r| {
+            r["origin"] != "import"
+                && r["mode"].as_i64().unwrap_or(0) == 0
+                && r["area"].is_object()
+                && !r["areaKey"].as_str().unwrap_or("").is_empty()
+                && num(r, "trajectorySamples") >= settings.min_samples_per_play as f64
+                && num(r, "trajectoryCoverage") >= settings.min_coverage
+                && num(r, "overshoots").is_finite()
+                && num(r, "undershoots").is_finite()
+                && client_group(r).is_some()
+        })
+        .collect();
+    let mut groups: HashMap<String, Vec<&Value>> = HashMap::new();
+    for r in &eligible {
+        let player = r["playerName"].as_str().unwrap_or("").trim().to_lowercase();
+        if player.is_empty() || player == "unknown player" {
+            continue;
+        }
+        let key = format!(
+            "{}|{}|{}",
+            player,
+            client_group(r).unwrap_or(""),
+            r["areaKey"].as_str().unwrap_or("")
+        );
+        groups.entry(key).or_default().push(r);
+    }
+    let mut best: Option<(usize, Vec<&Value>, bool, usize)> = None;
+    let mut strongest_near: Option<(usize, usize, bool, f64, f64)> = None;
+    for rows in groups.values() {
+        let plays: Vec<_> = rows
+            .iter()
+            .copied()
+            .filter(|r| {
+                num(r, "overshoots") + num(r, "undershoots") >= settings.min_stops_per_play as f64
+                    && num(r, "medianSignedLandingErrorRadii").is_finite()
+            })
+            .collect();
+        let stops: usize = plays
+            .iter()
+            .map(|r| (num(r, "overshoots") + num(r, "undershoots")) as usize)
+            .sum();
+        let Some(over_share) = median(
+            plays
+                .iter()
+                .map(|r| num(r, "overshoots") / (num(r, "overshoots") + num(r, "undershoots")))
+                .collect(),
+        ) else {
+            continue;
+        };
+        let over = over_share > 0.5;
+        let agreement = plays
+            .iter()
+            .filter(|r| {
+                if over {
+                    num(r, "overshoots") > num(r, "undershoots")
+                } else {
+                    num(r, "undershoots") > num(r, "overshoots")
+                }
+            })
+            .count();
+        let agreement_share = agreement as f64 / plays.len().max(1) as f64;
+        if strongest_near.as_ref().is_none_or(|candidate| stops > candidate.0) {
+            let direction_share = if over { over_share } else { 1.0 - over_share };
+            strongest_near = Some((stops, plays.len(), over, direction_share, agreement_share));
+        }
+        if plays.len() < settings.min_plays
+            || stops < settings.min_total_stops
+            || over_share.max(1.0 - over_share) < settings.min_direction_share
+            || agreement_share < settings.min_play_agreement
+        {
+            continue;
+        }
+        if best.as_ref().is_none_or(|b| stops > b.0) {
+            best = Some((stops, plays, over, agreement));
+        }
+    }
+    let directional: Vec<&Value> = eligible
+        .iter()
+        .copied()
+        .filter(|r| {
+            let stops = num(r, "overshoots") + num(r, "undershoots");
+            stops >= settings.min_stops_per_play as f64 && num(r, "medianSignedLandingErrorRadii").is_finite()
+        })
+        .collect();
+    let directional_stops: usize = directional
+        .iter()
+        .map(|r| (num(r, "overshoots") + num(r, "undershoots")) as usize)
+        .sum();
+    let needs_reinspection = history
+        .iter()
+        .filter(|r| {
+            r["area"].is_object()
+                && (!num(r, "trajectorySamples").is_finite() || num(r, "trajectorySamples") < settings.min_samples_per_play as f64)
+        })
+        .count();
+    let (near_stops, near_plays, near_over, near_share, near_agreement) = strongest_near
+        .map(|(stops, plays, over, share, agreement)| (stops, plays, over, share, agreement))
+        .unwrap_or((0, 0, false, 0.0, 0.0));
+    let evidence = json!({"inspected":history.len(),"tagged":history.iter().filter(|r|r["area"].is_object()).count(),"eligible":eligible.len(),"directionalPlays":directional.len(),"directionalStops":directional_stops,"comparableGroups":groups.len(),"needsReinspection":needs_reinspection,"closestDirectionalPlays":near_plays,"closestDirectionalStops":near_stops,"closestDirection":if near_over{"overaim"}else{"underaim"},"closestDirectionShare":near_share,"closestPlayAgreement":near_agreement,"thresholds":{"minSamplesPerPlay":settings.min_samples_per_play,"minCoverage":settings.min_coverage,"minPlays":settings.min_plays,"minStopsPerPlay":settings.min_stops_per_play,"minTotalStops":settings.min_total_stops,"minDirectionShare":settings.min_direction_share,"minPlayAgreement":settings.min_play_agreement}});
+    let Some((stops, rows, over, _)) = best else {
+        let message = if needs_reinspection > 0 && directional.len() < settings.min_plays {
+            format!("{} inspected plays still need a fresh cursor-stop inspection.", needs_reinspection)
+        } else if directional.len() < settings.min_plays || directional_stops < settings.min_total_stops {
+            format!("{} plays have measurable cursor stops. One player, client, and area need at least {} plays and {} directional stops.", directional.len(), settings.min_plays, settings.min_total_stops)
+        } else if near_plays > 0 {
+            format!("Across the closest matching setup, {} plays and {} stops lean {} ({:.1}% directional share; {:.1}% of plays agree). Your settings require at least {:.0}% direction share and {:.0}% play agreement.", near_plays, near_stops, if near_over { "overaim" } else { "underaim" }, near_share * 100.0, near_agreement * 100.0, settings.min_direction_share * 100.0, settings.min_play_agreement * 100.0)
+        } else {
+            "No measured plays match a known osu!stable or osu!lazer setup yet.".to_owned()
+        };
+        return json!({"status":"insufficient-evidence","message":message,"evidence":evidence,"stats":[]});
+    };
+    let area = &rows[0]["area"];
+    let (Some(width), Some(height)) = (area["width"].as_f64(), area["height"].as_f64()) else {
+        return json!({"status":"insufficient-evidence","message":"Area dimensions are missing.","evidence":evidence,"stats":[]});
+    };
+    let factor = if over { 1.05 } else { 0.95 };
+    let w = (width * factor * 100.0).round() / 100.0;
+    let h = (height * factor * 100.0).round() / 100.0;
+    json!({"status":"trial","suggestedArea":{"width":w,"height":h},"baseline":area,"message":format!("Try {w} × {h} mm as an experiment."),"reason":format!("{} was consistent across {} plays and {stops} directional stops. This changes both dimensions by 5% while keeping the aspect ratio.",if over{"Overshoot"}else{"Undershoot"},rows.len()),"evidence":evidence,"stats":[]})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn overaim_plays(count: usize) -> Vec<Value> {
+        (0..count).map(|_| json!({
+            "origin":"local", "mode":0, "client":"stable", "playerName":"Player",
+            "area":{"width":55.3,"height":31.106249}, "areaKey":"55.3x31.106249",
+            "trajectorySamples":100, "trajectoryCoverage":0.8,
+            "overshoots":10, "undershoots":0, "medianSignedLandingErrorRadii":0.4
+        })).collect()
+    }
+
+    #[test]
+    fn comparison_thresholds_change_area_eligibility() {
+        let rows = overaim_plays(3);
+        assert_eq!(make_recommendation(&rows)["status"], "trial");
+        let settings = RecommendationSettings::from_value(&json!({"minTotalStops":31}));
+        assert_eq!(make_recommendation_with_settings(&rows, settings)["status"], "insufficient-evidence");
+    }
+
+    #[test]
+    fn comparison_settings_are_bounded() {
+        let settings = RecommendationSettings::from_value(&json!({"minCoverage":4.0,"minDirectionShare":1.0,"minPlays":0}));
+        assert_eq!(settings.min_coverage, 0.95);
+        assert_eq!(settings.min_direction_share, 0.95);
+        assert_eq!(settings.min_plays, 1);
+    }
+}
