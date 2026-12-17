@@ -1,0 +1,37 @@
+{
+  "name": "osu-aim-coach",
+  "version": "0.2.0",
+  "productName": "Orbit Aim Coach",
+  "private": true,
+  "description": "Local Windows replay analysis for osu!stable and osu!lazer",
+  "main": "desktop.cjs",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test parser.test.js",
+    "desktop": "electron .",
+    "dist:win": "electron-builder --win nsis --x64 --publish never"
+  },
+  "dependencies": {
+    "lzma-purejs": "0.9.3"
+  },
+  "devDependencies": {
+    "electron": "45.8.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "app.orbit.aimcoach",
+    "directories": { "output": "../outputs/orbit-desktop" },
+    "files": ["desktop.cjs", "preload.cjs", "server.js", "library.js", "parser.js", "public/**/*", "THIRD-PARTY-NOTICES.md"],
+    "win": { "signExecutable": false },
+    "nsis": {
+      "artifactName": "Orbit-Aim-Coach-Setup-${version}-${arch}.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    }
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

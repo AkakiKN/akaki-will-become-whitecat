@@ -1,0 +1,10 @@
+/node_modules/
+/outputs/
+/.fixture-smoke*/
+/.smoke-*/
+/audit-profile/
+*.osr
+*.osu
+*.db
+*.log
+.env

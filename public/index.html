@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101114">
+  <title>Orbit — osu! replay lab</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="#" aria-label="Orbit home">
+        <span class="brand-mark"><span></span></span>
+        <span class="brand-name">orbit<span class="brand-dot">.</span></span>
+        <span class="brand-tag">REPLAY LAB</span>
+      </a>
+
+      <div class="side-label">WORKSPACE</div>
+      <nav class="side-nav" aria-label="Main navigation">
+        <button class="nav-item active" id="replayNav" type="button"><span class="nav-icon">◉</span>Replay lab<span class="nav-pip"></span></button>
+        <button class="nav-item" id="importNav" type="button"><span class="nav-icon">⇧</span>Import replays</button>
+        <button class="nav-item" id="areasNav" type="button"><span class="nav-icon">⌗</span>Tablet areas</button>
+      </nav>
+
+      <div class="sidebar-bottom">
+        <div class="local-card">
+          <span class="local-icon">⌂</span>
+          <div><strong>On this PC</strong><small>Replays stay local</small></div>
+          <span class="local-led"></span>
+        </div>
+        <div class="side-foot"><span class="tiny-orbit">◌</span> Built for your next breakthrough</div>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <div class="breadcrumbs"><span>Workspace</span><i>/</i><b>Replay lab</b></div>
+        <div class="top-actions">
+          <span class="connection" id="connection"><i></i><span>Connecting to local app</span></span>
+          <div class="ui-scale-controls" role="group" aria-label="App size">
+            <button type="button" id="uiScaleDown" aria-label="Make everything smaller" title="Make everything smaller">A−</button>
+            <output id="uiScaleValue" aria-live="polite">100%</output>
+            <button type="button" id="uiScaleUp" aria-label="Make everything bigger" title="Make everything bigger">A+</button>
+          </div>
+          <button class="icon-button" id="refreshButton" title="Refresh replay library" aria-label="Refresh replay library">⟳</button>
+          <div class="avatar">O</div>
+        </div>
+      </header>
+
+      <div class="page-wrap">
+        <nav class="workspace-tabs" aria-label="Orbit views">
+          <button type="button" id="replayViewButton" aria-pressed="true" aria-controls="replayView">Replay lab</button>
+          <button type="button" id="importViewButton" aria-pressed="false" aria-controls="importView">Import replays</button>
+          <button type="button" id="areaViewButton" aria-pressed="false" aria-controls="areaView">Tablet areas</button>
+        </nav>
+        <div id="replayView">
+        <section class="page-heading">
+          <div>
+            <div class="eyebrow"><span class="eyebrow-line"></span> YOUR PERSONAL AIM WORKSHOP</div>
+            <h1>Replay <span>lab</span></h1>
+            <p class="subtitle">Find the little patterns hiding inside your plays.</p>
+          </div>
+          <div class="client-select client-checks" role="group" aria-label="Show replays from">
+            <label><input id="showStable" type="checkbox" checked> Show stable</label>
+            <label><input id="showLazer" type="checkbox" checked> Show lazer</label>
+          </div>
+        </section>
+
+        <section class="overview-strip" aria-label="Library overview">
+          <div class="overview-icon">⌕</div>
+          <div class="overview-copy"><strong>Replay library</strong><span id="libraryDescription">Scanning your osu! folders…</span></div>
+          <div class="overview-stats"><strong id="replayCount">—</strong><span>plays found</span></div>
+          <div class="client-dots"><span class="dot-stable" title="osu!stable"></span><span class="dot-lazer" title="osu!lazer"></span></div>
+        </section>
+
+        <div class="content-grid">
+          <section class="panel library-panel">
+            <div class="panel-heading library-heading">
+              <div><div class="section-kicker">PICK A PLAY</div><h2>Your replays <span class="count-pill" id="listCount">0</span></h2></div>
+              <button class="text-action" id="rescanButton" type="button">↻ <span>Rescan</span></button>
+            </div>
+            <label class="search-box"><span>⌕</span><input id="searchInput" type="search" placeholder="Search maps or difficulties…" autocomplete="off"><kbd>Ctrl K</kbd></label>
+            <fieldset class="replay-source-filter" aria-describedby="replaySourceHint">
+              <legend>Replay source</legend>
+              <label><input type="radio" name="replaySource" value="both" checked><span>Both</span></label>
+              <label><input type="radio" name="replaySource" value="score"><span>Local scores</span></label>
+              <label><input type="radio" name="replaySource" value="saved"><span>Saved exports</span></label>
+            </fieldset>
+            <p class="replay-source-hint" id="replaySourceHint">Local scores are plays listed in the game with a replay on this PC. Saved exports are files you saved manually.</p>
+            <section class="replay-age-filter" aria-label="Replay date range">
+              <div class="replay-age-heading"><label for="replayAgeRange">Load replays from</label><output id="replayAgeValue" for="replayAgeRange">Last 7 days</output></div>
+              <input id="replayAgeRange" type="range" min="0" max="100" step="1" value="57" aria-describedby="replayAgeHint replayAgeMarks">
+              <div class="replay-age-marks" id="replayAgeMarks" aria-hidden="true">
+                <span style="left:0%">Any date</span><span style="left:38%">1 day</span><span style="left:57%">7 days</span><span style="left:73%">30 days</span><span style="left:100%">1 year</span>
+              </div>
+              <p id="replayAgeHint">Drag to choose how far back Orbit searches. Replays outside this range stay out of the list.</p>
+              <button type="button" class="range-select-button" id="selectReplaysInRange" disabled>Select replays in this range</button>
+            </section>
+            <label class="replay-date-filter" for="replayPlayerFilter">
+              <span>Player in replay</span>
+              <select id="replayPlayerFilter"><option value="all">All players</option></select>
+            </label>
+            <div class="filter-row"><span id="clientFolderLabel">BOTH CLIENTS</span><span class="filter-divider"></span><span id="folderState">Detecting folders</span><button type="button" class="path-action hidden" id="pathButton">Set folder</button><button type="button" class="path-action" id="stablePathButton">Set stable folder</button><button type="button" class="path-action" id="lazerPathButton">Set lazer folder</button></div>
+            <section class="replay-batch" aria-label="Compare selected replays">
+              <div class="replay-batch-actions">
+                <button type="button" id="compareReplays" disabled>Inspect selected plays</button>
+                <button type="button" id="clearCheckedReplays" disabled>Clear</button>
+              </div>
+              <p class="batch-area" id="inspectionAreaStatus">Choose your tablet area before inspecting.</p>
+              <p id="replayBatchStatus" role="status">Check the plays you want to compare. Click a title to inspect it.</p>
+              <progress id="replayBatchProgress" class="hidden" aria-label="Selected replays inspected" value="0" max="1"></progress>
+            </section>
+            <div class="replay-list" id="replayList" aria-live="polite">
+              <div class="empty-state loading-state"><span class="spinner"></span><strong>Looking for replays</strong><small>Checking your osu! folders</small></div>
+            </div>
+            <button type="button" class="text-action hidden" id="showMoreReplays">Show more replays</button>
+            <div class="library-foot"><span class="file-lock">▣</span> Files are read directly from your computer</div>
+          </section>
+
+          <div class="right-column">
+            <section class="panel setup-panel" id="tabletAreaEditor">
+              <div class="setup-top">
+                <div><div class="section-kicker">YOUR CURRENT SETUP</div><h2>Tablet area</h2></div>
+                <span class="setup-badge"><i></i> Custom</span>
+              </div>
+              <div class="area-inputs">
+                <label class="field"><span>PROFILE NAME</span><input id="areaName" type="text" maxlength="36" value="My current area" placeholder="e.g. Daily driver"></label>
+                <label class="field"><span>WIDTH <em>mm</em></span><input id="areaWidth" type="number" min="1" max="1000" step="0.1" placeholder="100"></label>
+                <span class="multiply">×</span>
+                <label class="field"><span>HEIGHT <em>mm</em></span><input id="areaHeight" type="number" min="1" max="1000" step="0.1" placeholder="60"></label>
+              </div>
+              <div class="setup-bottom">
+                <div class="area-preset-actions">
+                  <select id="areaPreset" class="area-preset" aria-label="Saved tablet areas"><option value="">Saved areas…</option></select>
+                  <button type="button" id="deleteAreaPreset" class="delete-profile-button" disabled>Delete selected</button>
+                </div>
+                <span class="area-ratio" id="areaRatio">Enter your area</span>
+                <button type="button" id="saveAreaButton" class="save-button">Save area <span>＋</span></button>
+              </div>
+            </section>
+
+            <section class="panel analysis-panel" id="analysisPanel">
+              <div class="analysis-title-row">
+                <div><div class="section-kicker">PLAY BREAKDOWN</div><h2 id="analysisTitle">Your next play, decoded</h2></div>
+                <span class="confidence-tag" id="confidenceTag"><i></i> Waiting for a replay</span>
+              </div>
+              <div class="analyze-prompt" id="analyzePrompt" role="status">
+                <div class="prompt-art"><div class="target-rings"><i></i><b></b><span></span></div><div class="target-dot"></div><div class="target-line"></div></div>
+                <strong>Choose a replay to get started</strong>
+                <span>Orbit follows cursor trajectory and landing around each target.</span>
+              </div>
+              <div class="analysis-results hidden" id="analysisResults">
+                <div class="metric-grid">
+                  <article class="metric-card metric-aim"><div class="metric-label"><span class="metric-icon">↗</span> LANDING ERROR</div><div class="metric-value" id="aimValue">—</div><div class="metric-caption" id="aimCaption">Mean distance from target center at cursor stop</div></article>
+                  <article class="metric-card metric-overshoot"><div class="metric-label"><span class="metric-icon">⌁</span> TRAJECTORY OUTCOMES</div><div class="metric-value pattern-value" id="patternValue">—</div><div class="metric-caption" id="patternCaption">Over 0 · Under 0 · Centered 0 · Entered 0 · No entry 0 · Side-offset flags 0 · Uncertain 0</div></article>
+                </div>
+                <div class="result-details">
+                  <div class="result-detail-head"><div><strong>Cursor landing signature</strong><span id="aimDetailSub">Each dot is the measured cursor stop relative to its target.</span></div><span class="sample-count" id="sampleCount">0 trajectories</span></div>
+                  <div class="signature-view">
+                    <div class="signature-plot" role="img" aria-label="Measured cursor stop position relative to each target circle. One ring equals one circle radius."><svg viewBox="0 0 220 140" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><path class="plot-crosshair" d="M0 70H220 M110 0V140"></path><circle class="plot-radius" cx="110" cy="70" r="40"></circle><g id="plotPoints"></g><circle cx="110" cy="70" r="1.5" fill="#fff"></circle></svg></div>
+                    <div class="signature-legend"><span><i class="legend-dot dot-over"></i> Overshoot</span><span><i class="legend-dot dot-under"></i> Undershoot</span><span><i class="legend-dot dot-lateral-miss"></i> Path missed circle (over/under color stays)</span><span><i class="legend-dot dot-centered"></i> Centered</span><span><i class="legend-dot dot-uncertain"></i> Uncertain (not plotted)</span><small id="plotNote"></small></div>
+                  </div>
+                </div>
+                <div class="insight-callout" id="insightCallout"><span class="insight-spark">✦</span><div><strong>Reading your results</strong><span id="insightText">Trajectory classification uses cursor movement and where it stops. Keypress timing only helps match replay events to notes.</span></div></div>
+              </div>
+              <div class="analysis-footer"><span class="info-mark">i</span><span>Area suggestions need repeated, comparable plays. One replay can’t tell us which area will feel best.</span></div>
+            </section>
+
+            <section class="panel suggestion-panel" id="suggestionPanel">
+              <div class="suggestion-icon">✦</div><div class="suggestion-copy"><span class="section-kicker">AREA EXPERIMENT</span><strong id="suggestionTitle">Your next area test is taking shape</strong><span id="suggestionText">Analyze a few plays with this area, then compare against another setup.</span></div><span class="suggestion-arrow">↗</span>
+            </section>
+            <section class="panel history-panel">
+              <div class="history-heading"><div><div class="section-kicker">RECENT SESSIONS</div><h2>Area notebook</h2></div><span id="historyCount" class="count-pill">0</span></div>
+              <div class="history-list" id="historyList"><div class="history-empty">Your analyzed plays and area notes will collect here.</div></div>
+            </section>
+          </div>
+        </div>
+        </div>
+        <section id="importView" class="hidden" aria-labelledby="importViewTitle">
+          <section class="page-heading">
+            <div>
+              <div class="eyebrow"><span class="eyebrow-line"></span> CHOOSE YOUR OWN PLAYS</div>
+              <h1 id="importViewTitle">Import <span>replays</span></h1>
+              <p class="subtitle">Pick the .osr files you want Orbit to inspect.</p>
+            </div>
+          </section>
+          <section class="panel import-panel" aria-labelledby="importPanelTitle">
+            <div class="panel-heading import-heading">
+              <div><div class="section-kicker">MANUAL REPLAY SELECTION</div><h2 id="importPanelTitle">Your import queue <span class="count-pill" id="importCount">0</span></h2></div>
+              <button class="text-action" id="chooseImportFiles" type="button">＋ <span>Choose .osr files</span></button>
+              <input id="importFileInput" class="import-file-input" type="file" accept=".osr,application/octet-stream" multiple aria-label="Choose osu! replay files">
+            </div>
+            <p class="import-description">Select replay files saved on this computer. Orbit reads them in memory and looks up their beatmaps in your installed osu! folders.</p>
+            <label class="import-client-field" for="importClient"><span>REPLAY CLIENT</span><select id="importClient"><option value="imported" selected>Imported / unknown</option><option value="stable">osu!stable</option><option value="lazer">osu!lazer</option></select></label>
+            <p class="import-client-help">Choose the client these files came from. Unknown keeps them in a separate comparison group.</p>
+            <div class="import-actions" role="group" aria-label="Imported replay actions">
+              <button type="button" id="importSelectAll" disabled>Select all</button>
+              <button type="button" id="importClearSelection" disabled>Clear selection</button>
+              <button type="button" id="clearImportQueue" disabled>Clear queue</button>
+              <button type="button" id="inspectImported" class="primary-import-action" disabled>Inspect selected plays</button>
+            </div>
+            <p class="batch-area" id="importAreaStatus">Choose your tablet area before inspecting.</p>
+            <p id="importStatus" class="import-status" role="status" aria-live="polite">Choose one or more .osr files to begin.</p>
+            <progress id="importProgress" class="hidden import-progress" aria-label="Imported replays inspected" value="0" max="1"></progress>
+            <section class="panel import-recommendation-panel" aria-labelledby="importRecommendationTitle">
+              <div class="panel-heading"><div><div class="section-kicker">IMPORTED PLAYS ONLY</div><h2 id="importRecommendationTitle">Area recommendation</h2></div><button type="button" class="text-action" id="loadImportRecommendations">Suggest from imports</button></div>
+              <div class="import-recommendation-controls"><label for="importPlayerSelect">PLAYER</label><select id="importPlayerSelect" disabled><option value="">Inspect imported plays first</option></select><button type="button" class="delete-profile-button" id="deleteImportProfile" disabled>Delete player profile</button></div>
+              <p id="importRecommendationStatus" class="import-status" role="status" aria-live="polite">Recommendations use only imported replays and stay separate for each detected player.</p>
+              <div id="importRecommendationResult" class="import-recommendation-result" aria-live="polite"></div>
+            </section>
+            <div class="import-file-list" id="importFileList" aria-live="polite">
+              <div class="empty-state"><strong>No files selected</strong><small>Use “Choose .osr files” to add replays to this queue.</small></div>
+            </div>
+          </section>
+        </section>
+        <section id="areaView" class="hidden" aria-labelledby="areaViewTitle">
+          <h1 id="areaViewTitle">Tablet <span>areas</span></h1>
+          <div class="area-overview">
+            <article class="panel area-reading"><h2>Current area</h2><strong id="currentAreaReading">Enter your area</strong><div class="tablet-diagram" aria-hidden="true"><div id="currentAreaShape" class="tablet-shape hidden"></div></div><p>The dimensions you’ve set in Orbit.</p></article>
+            <article class="panel area-reading"><h2>Area saved with replay</h2><strong id="replayAreaReading">Select a replay</strong><div class="tablet-diagram" aria-hidden="true"><div id="replayAreaShape" class="tablet-shape hidden"></div></div><p>The dimensions entered in Orbit when this replay was inspected.</p></article>
+            <article class="panel area-reading">
+              <h2>Suggested area</h2>
+              <strong id="suggestedAreaReading">More plays needed</strong>
+              <div id="suggestedAreaDiagram" class="tablet-diagram hidden" aria-hidden="true"><div id="suggestedAreaShape" class="tablet-shape suggested hidden"></div></div>
+              <p id="tabletAreaChange"></p>
+              <p id="areaSuggestionDetails" aria-live="polite">Inspect replays to get a suggestion.</p>
+              <p id="areaEvidenceCount"></p>
+              <p id="areaEvidenceNote">Suggestions use the plays inspected in this session and the area entered for them. Starting a new batch or refreshing the app starts a fresh comparison. At least 3 comparable plays with measurable aim are needed.</p>
+              <button type="button" class="suggest-area-button" id="suggestFromHistory">Suggest area from this session</button>
+              <p id="areaSuggestionStatus" role="status"></p>
+            </article>
+          </div>
+          <div id="areaEditorSlot"></div>
+        </section>
+        <footer class="page-footer"><span>ORBIT <b>·</b> REPLAY LAB</span><span>Analysis runs locally on your PC</span></footer>
+      </div>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>
