@@ -1,0 +1,27 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Akaki will Become WhiteCat with this",
+  "version": "0.3.0",
+  "identifier": "app.akaki.whitecat",
+  "build": {
+    "frontendDist": "../public"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self' http://127.0.0.1:43171; img-src 'self' asset: http://127.0.0.1:43171 data:; style-src 'self' 'unsafe-inline' http://127.0.0.1:43171; script-src 'self' 'unsafe-inline' http://127.0.0.1:43171; connect-src 'self' http://127.0.0.1:43171"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["../assets/whitecat.ico"],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false
+      }
+    }
+  }
+}

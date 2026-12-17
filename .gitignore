@@ -1,4 +1,10 @@
 /node_modules/
+/rust-app/target/
+/rust-app/target-review/
+/rust-app/gen/
+/orbit-browser/
+/lzma_pkg/
+*.tgz
 /outputs/
 /.fixture-smoke*/
 /.smoke-*/

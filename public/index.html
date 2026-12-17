@@ -235,7 +235,6 @@
           <h1 id="areaViewTitle">Tablet <span>areas</span></h1>
           <div class="area-overview">
             <article class="panel area-reading"><h2>Current area</h2><strong id="currentAreaReading">Enter your area</strong><div class="tablet-diagram" aria-hidden="true"><div id="currentAreaShape" class="tablet-shape hidden"></div></div><p>The dimensions you’ve set in the app.</p></article>
-            <article class="panel area-reading"><h2>Area saved with replay</h2><strong id="replayAreaReading">Select a replay</strong><div class="tablet-diagram" aria-hidden="true"><div id="replayAreaShape" class="tablet-shape hidden"></div></div><p>The dimensions entered when this replay was inspected.</p></article>
             <article class="panel area-reading">
               <h2>Suggested area</h2>
               <strong id="suggestedAreaReading">More plays needed</strong>
@@ -243,18 +242,105 @@
               <p id="tabletAreaChange"></p>
               <p id="areaSuggestionDetails" aria-live="polite">Inspect replays to get a suggestion.</p>
               <p id="areaEvidenceCount"></p>
-              <p id="areaEvidenceNote">Suggestions use the plays inspected in this session and the area entered for them. Starting a new batch or refreshing the app starts a fresh comparison. At least 3 comparable plays with measurable aim are needed.</p>
+                <p id="areaEvidenceNote">Suggestions use plays inspected in this session and the area entered for them. The checks below control how much evidence is required.</p>
               <button type="button" class="suggest-area-button" id="suggestFromHistory">Suggest area from this session</button>
               <p id="areaSuggestionStatus" role="status"></p>
+              <details class="comparison-settings">
+                <summary>Suggestion check settings</summary>
+                <p>Lower strictness allows more suggestions with less evidence. Higher strictness needs more plays and stronger agreement.</p>
+                <label class="comparison-strictness" for="checkStrictness">
+                  <span><strong>More suggestions</strong><output id="checkStrictnessLabel">Balanced</output><strong>More certain</strong></span>
+                  <input id="checkStrictness" type="range" min="1" max="5" step="1" value="3" aria-label="Suggestion strictness">
+                </label>
+                <label class="measured-resize-toggle" for="useMeasuredResize">
+                  <input id="useMeasuredResize" type="checkbox" checked>
+                  <span><strong>Use measured resize percentage</strong><small>Off uses the original fixed 5% change.</small></span>
+                </label>
+                <details class="comparison-advanced">
+                  <summary>Adjust individual checks</summary>
+                  <div class="comparison-settings-grid">
+                    <label>Measured positions per replay<input id="checkMinSamples" type="number" min="1" max="100" value="5"></label>
+                    <label>Cursor coverage per replay (%)<input id="checkMinCoverage" type="number" min="5" max="95" value="40"></label>
+                    <label>Comparable replays<input id="checkMinPlays" type="number" min="1" max="50" value="3"></label>
+                    <label>Directional stops per replay<input id="checkMinStopsPerPlay" type="number" min="1" max="1000" value="5"></label>
+                    <label>Directional stops total<input id="checkMinTotalStops" type="number" min="1" max="5000" value="30"></label>
+                    <label>Same-direction share (%)<input id="checkMinDirectionShare" type="number" min="50" max="95" value="60"></label>
+                    <label>Replays agreeing (%)<input id="checkMinAgreement" type="number" min="50" max="100" value="75"></label>
+                  </div>
+                </details>
+                <button type="button" class="subtle-button" id="resetComparisonSettings">Reset to balanced</button>
+                <p id="comparisonSettingsStatus" role="status">Balanced: 3 replays, 30 directional stops, 60% same-direction share, 75% replay agreement.</p>
+              </details>
             </article>
           </div>
           <div id="areaEditorSlot"></div>
         </section>
         <section id="stabilityView" class="hidden" aria-labelledby="stabilityTitle">
           <h1 id="stabilityTitle">Aim <span>stability</span></h1>
-          <p>Inspect plays in Replay lab, then compare how tightly your cursor stops cluster in this session.</p>
           <p id="stabilityStatus" role="status"></p>
-          <div class="area-overview" id="stabilityResults" aria-live="polite"></div>
+          <label class="stability-repeat-control" for="stabilityRepeatCount">Replays per map for a firmer read
+            <select id="stabilityRepeatCount"><option value="1">1 replay</option><option value="2">2 replays</option><option value="3" selected>3 replays</option><option value="5">5 replays</option></select>
+          </label>
+          <div class="stability-results" id="stabilityResults"></div>
+        </section>
+        <section id="tapFlowView" class="hidden" aria-labelledby="tapFlowTitle">
+          <h1 id="tapFlowTitle">Tap <span>flow</span></h1>
+          <p>See when you tapped and where your cursor was. Tap Flow area checks use on-time taps; early and late taps stay visible separately.</p>
+          <div class="tap-flow-grid">
+            <section class="panel tap-flow-picker" aria-labelledby="tapReplayPickerTitle">
+              <div class="tap-flow-picker-heading">
+                <div><div class="section-kicker">PICK REPLAYS</div><h2 id="tapReplayPickerTitle">Your replays <span class="count-pill" id="tapReplaySelectedCount">0 selected</span></h2></div>
+                <span class="tap-flow-picker-mark" aria-hidden="true">↕</span>
+              </div>
+              <p class="tap-flow-picker-help" id="tapReplayPickerHelp">Choose a client and time range, then select the plays to inspect.</p>
+              <div class="tap-flow-filters">
+                <label for="tapReplayClient"><span>CLIENT</span><select id="tapReplayClient"><option value="both">Both clients</option><option value="stable">osu!stable</option><option value="lazer">osu!lazer</option></select></label>
+                <label for="tapReplaySource"><span>REPLAY SOURCE</span><select id="tapReplaySource"><option value="both">Both</option><option value="score">Local scores</option><option value="saved">Saved exports</option></select></label>
+                <label for="tapReplayPlayer"><span>PLAYER</span><select id="tapReplayPlayer"><option value="all">All players</option></select></label>
+              </div>
+              <section class="replay-age-filter" aria-label="Tap Flow replay date range">
+                <div class="replay-age-heading"><label for="tapReplayRange">Load replays from</label><output id="tapReplayAgeValue" for="tapReplayRange">Last 7 days</output></div>
+                <input id="tapReplayRange" type="range" min="0" max="100" step="1" value="57" aria-describedby="tapReplayAgeHint">
+                <div class="replay-age-marks" aria-hidden="true"><span style="left:0%">Any date</span><span style="left:38%">1 day</span><span style="left:57%">7 days</span><span style="left:73%">30 days</span><span style="left:100%">1 year</span></div>
+                <p id="tapReplayAgeHint">Drag to choose how far back the app searches.</p>
+                <button type="button" class="range-select-button" id="tapReplaySelectAll" disabled>Select replays in this range</button>
+              </section>
+              <label class="tap-flow-search" for="tapReplaySearch"><span>SEARCH MAPS</span><input id="tapReplaySearch" type="search" placeholder="Search maps or difficulties…" autocomplete="off"></label>
+              <section class="replay-batch" aria-label="Inspect selected Tap Flow replays">
+                <div class="replay-batch-actions">
+                  <button type="button" id="inspectTapReplays" disabled>Inspect selected plays</button>
+                  <button type="button" id="tapReplayClear" disabled>Clear selection</button>
+                </div>
+                <div id="tapBatchProgressRegion" class="hidden">
+                  <p id="tapBatchProgressSummary" role="status"></p>
+                  <progress id="tapBatchProgressBar" value="0" max="1" aria-label="Tap Flow replays processed"></progress>
+                  <p id="tapBatchProgressDetail" class="batch-area"></p>
+                </div>
+                <p id="tapInspectStatus" class="tap-flow-status" role="status">Select one or more replays to inspect their tapping.</p>
+              </section>
+              <div class="tap-flow-replay-list" id="tapReplayList" role="group" aria-label="Available replays">
+                <div class="empty-state"><strong>No replays loaded</strong><small>Replays in the selected date range will appear here.</small></div>
+              </div>
+            </section>
+            <div class="tap-flow-main-column">
+              <div id="tapAreaEditorSlot"></div>
+              <section class="panel tap-area-suggestion" aria-labelledby="tapAreaSuggestionTitle">
+                <h2 id="tapAreaSuggestionTitle">Area recommendation</h2>
+                <div class="tap-area-diagrams">
+                  <article class="tap-area-reading"><h3>Current area</h3><strong id="tapCurrentArea">No area selected</strong><div id="tapCurrentAreaDiagram" class="tablet-diagram" aria-hidden="true"><div id="tapCurrentAreaShape" class="tablet-shape hidden"></div></div></article>
+                  <article class="tap-area-reading"><h3>Suggested area</h3><strong id="tapSuggestedAreaReading">No suggestion yet</strong><div id="tapSuggestedAreaDiagram" class="tablet-diagram hidden" aria-hidden="true"><div id="tapSuggestedAreaShape" class="tablet-shape suggested hidden"></div></div></article>
+                </div>
+                <div class="tap-area-suggestion-actions"><div id="tapAreaSuggestion" aria-live="polite">Inspect replays to compare aim on on-time taps.</div><button type="button" id="tapChooseArea">Choose area</button></div>
+                <button type="button" class="suggest-area-button" id="tapSuggestArea" disabled>Suggest area from inspected replays</button>
+              </section>
+              <section class="panel tap-flow-detail-panel" aria-labelledby="tapFlowDetailTitle">
+                <div class="section-kicker">TAP BREAKDOWN</div>
+                <h2 id="tapFlowDetailTitle">Selected play</h2>
+                <label class="tap-flow-result-picker" for="tapReplayResultSelect"><span>REPLAY DETAILS</span><select id="tapReplayResultSelect" disabled><option value="">Inspect selected replays to see per-replay results</option></select></label>
+                <div class="tap-flow-results" id="tapFlowResults" role="status" aria-live="polite"><p>Inspect selected replays to see early and late tapping here.</p></div>
+              </section>
+            </div>
+          </div>
         </section>
         <footer class="page-footer"><span>AKAKI WILL BECOME WHITECAT <b>·</b> REPLAY LAB</span><span>Analysis runs locally on your PC</span></footer>
       </div>

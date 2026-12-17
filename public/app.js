@@ -27,10 +27,95 @@
   const selectedManualImports = new Set();
   let manualImportSequence = 0;
   let checkedRecommendation = null;
+  const sessionInspectionStorageKey = 'whitecat-replay-lab-current-session-v2';
+  const comparisonSettingsStorageKey = 'whitecat-area-check-settings-v1';
   const sessionInspectedIds = new Set();
+  let recoverRecentSession = false;
+  try {
+    const savedValue = localStorage.getItem(sessionInspectionStorageKey);
+    recoverRecentSession = savedValue === null;
+    const savedSession = JSON.parse(savedValue || '[]');
+    if (Array.isArray(savedSession)) for (const id of savedSession) if (typeof id === 'string') sessionInspectedIds.add(id);
+  } catch { recoverRecentSession = true; }
+  function persistSessionInspectedIds() {
+    try { localStorage.setItem(sessionInspectionStorageKey, JSON.stringify([...sessionInspectedIds])); }
+    catch { /* A session still works in memory if storage is unavailable. */ }
+    recoverRecentSession = false;
+  }
   const stabilityPlays = new Map();
   let sessionRecommendation = null;
   let sessionRecommendationRequest = 0;
+  const comparisonSettingIds = ['checkMinSamples','checkMinCoverage','checkMinPlays','checkMinStopsPerPlay','checkMinTotalStops','checkMinDirectionShare','checkMinAgreement'];
+  const comparisonPresets = [
+    {label:'Very loose',values:{checkMinSamples:3,checkMinCoverage:20,checkMinPlays:2,checkMinStopsPerPlay:3,checkMinTotalStops:10,checkMinDirectionShare:55,checkMinAgreement:60}},
+    {label:'Relaxed',values:{checkMinSamples:4,checkMinCoverage:30,checkMinPlays:3,checkMinStopsPerPlay:4,checkMinTotalStops:20,checkMinDirectionShare:57,checkMinAgreement:70}},
+    {label:'Balanced',values:{checkMinSamples:5,checkMinCoverage:40,checkMinPlays:3,checkMinStopsPerPlay:5,checkMinTotalStops:30,checkMinDirectionShare:60,checkMinAgreement:75}},
+    {label:'Strict',values:{checkMinSamples:7,checkMinCoverage:55,checkMinPlays:4,checkMinStopsPerPlay:6,checkMinTotalStops:45,checkMinDirectionShare:70,checkMinAgreement:80}},
+    {label:'Very strict',values:{checkMinSamples:10,checkMinCoverage:70,checkMinPlays:5,checkMinStopsPerPlay:8,checkMinTotalStops:60,checkMinDirectionShare:75,checkMinAgreement:85}},
+  ];
+  function getComparisonSettings() {
+    const number = (id, fallback, min, max) => {
+      const raw = Number($(id).value);
+      return Math.max(min, Math.min(max, Number.isFinite(raw) && $(id).value.trim() !== '' ? raw : fallback));
+    };
+    return {
+      minSamplesPerPlay:number('checkMinSamples',5,1,100),
+      minCoverage:number('checkMinCoverage',40,5,95)/100,
+      minPlays:number('checkMinPlays',3,1,50),
+      minStopsPerPlay:number('checkMinStopsPerPlay',5,1,1000),
+      minTotalStops:number('checkMinTotalStops',30,1,5000),
+      minDirectionShare:number('checkMinDirectionShare',60,50,95)/100,
+      minPlayAgreement:number('checkMinAgreement',75,50,100)/100,
+      useMeasuredResize:$('useMeasuredResize').checked,
+    };
+  }
+  function restoreComparisonSettings() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(comparisonSettingsStorageKey) || '{}');
+      const previousBalanced = {checkMinSamples:5,checkMinCoverage:40,checkMinPlays:3,checkMinStopsPerPlay:5,checkMinTotalStops:30,checkMinDirectionShare:65,checkMinAgreement:75};
+      const wasOldDefault = comparisonSettingIds.every(id => Number(saved[id]) === previousBalanced[id]);
+      if (wasOldDefault) {
+        $('checkStrictness').value = '3';
+        applyStrictnessPreset();
+        localStorage.setItem(comparisonSettingsStorageKey, JSON.stringify({...comparisonPresets[2].values,strictness:'3'}));
+      } else {
+        for (const id of comparisonSettingIds) if (Number.isFinite(Number(saved[id]))) $(id).value = String(saved[id]);
+        if (Number.isInteger(Number(saved.strictness)) && Number(saved.strictness) >= 1 && Number(saved.strictness) <= 5) $('checkStrictness').value = String(saved.strictness);
+        if (typeof saved.useMeasuredResize === 'boolean') $('useMeasuredResize').checked = saved.useMeasuredResize;
+      }
+    } catch { /* Use the visible defaults. */ }
+    updateStrictnessLabel();
+    updateComparisonSettingsStatus('Using these checks');
+  }
+  function updateStrictnessLabel() {
+    const values = Object.fromEntries(comparisonSettingIds.map(id => [id, Number($(id).value)]));
+    const presetIndex = comparisonPresets.findIndex(preset => comparisonSettingIds.every(id => values[id] === preset.values[id]));
+    $('checkStrictnessLabel').textContent = presetIndex >= 0 ? comparisonPresets[presetIndex].label : 'Custom';
+  }
+  function applyStrictnessPreset() {
+    const preset = comparisonPresets[Number($('checkStrictness').value) - 1] || comparisonPresets[2];
+    for (const [id, value] of Object.entries(preset.values)) $(id).value = String(value);
+    updateStrictnessLabel();
+  }
+  function updateComparisonSettingsStatus(prefix) {
+    const settings = getComparisonSettings();
+    $('comparisonSettingsStatus').textContent = `${prefix} · ${settings.useMeasuredResize ? 'Measured resize' : 'Fixed 5% resize'} · ${$('checkStrictnessLabel').textContent}: ${settings.minSamplesPerPlay} positions, ${Math.round(settings.minCoverage*100)}% coverage, ${settings.minPlays} replays, ${settings.minStopsPerPlay} stops per replay, ${settings.minTotalStops} stops total, ${Math.round(settings.minDirectionShare*100)}% same-direction, ${Math.round(settings.minPlayAgreement*100)}% agreement.`;
+  }
+  function saveComparisonSettings() {
+    updateStrictnessLabel();
+    const values = Object.fromEntries(comparisonSettingIds.map(id => [id, $(id).value]));
+    values.strictness = $('checkStrictness').value;
+    values.useMeasuredResize = $('useMeasuredResize').checked;
+    try { localStorage.setItem(comparisonSettingsStorageKey, JSON.stringify(values)); } catch { /* Keep settings in memory. */ }
+    updateComparisonSettingsStatus('Saved');
+    if (sessionInspectedIds.size) {
+      $('areaSuggestionStatus').textContent = 'Recalculating this session with the updated checks…';
+      void refreshSessionRecommendation().then(ok => {
+        if (ok) $('areaSuggestionStatus').textContent = `Recalculated from ${sessionRecommendation.plays} inspected plays.`;
+      }).catch(error => { $('areaSuggestionStatus').textContent = error.message || 'Could not recalculate with these settings.'; });
+    }
+    if (importRecommendations.length) void loadImportRecommendations();
+  }
   let inspectedArea = null;
   let mapAimEvents = [];
   let mapAimSelection = null;
@@ -71,7 +156,15 @@
   applyUiScale(uiScale);
 
   async function api(path, options = {}) {
-    const response = await fetch(path, { headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }, ...options });
+    const apiOrigin = window.__TAURI__ ? 'http://127.0.0.1:43171' : '';
+    let response;
+    try {
+      response = await fetch(`${apiOrigin}${path}`, { headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }, ...options });
+    } catch (error) {
+      if (options.signal?.aborted) throw Object.assign(new Error('This replay took too long to inspect.'), {code:'REQUEST_TIMEOUT'});
+      if (error instanceof TypeError) throw Object.assign(new Error('The local app did not respond.'), {code:'LOCAL_REQUEST_FAILED'});
+      throw error;
+    }
     const type = response.headers.get('content-type') || '';
     const body = type.includes('application/json') ? await response.json() : await response.text();
     if (!response.ok) throw Object.assign(new Error((body && body.error) || `Request failed (${response.status})`), {code:body?.code});
@@ -116,6 +209,7 @@
     renderAreaOverview();
     updateImportAreaStatus();
     updateBatchControls();
+    if (!$('tapFlowView').classList.contains('hidden')) updateTapControls();
     try {
       localStorage.setItem('orbit-current-area', JSON.stringify({
         name:el.areaName.value, width:el.areaWidth.value, height:el.areaHeight.value,
@@ -129,11 +223,10 @@
     const rec = sessionRecommendation?.recommendation;
     const currentArea = getCurrentArea();
     $('currentAreaReading').textContent = areaText(currentArea, 'Enter your area');
-    $('replayAreaReading').textContent = areaText(inspectedArea, state.selectedReplay ? 'No area recorded' : 'Select a replay');
     $('suggestedAreaReading').textContent = areaText(rec?.suggestedArea, 'No suggestion yet');
     $('suggestedAreaDiagram').classList.toggle('hidden', !rec?.suggestedArea);
     const suggestionDetails = rec?.suggestedArea
-      ? `${rec.status === 'trial' ? 'Trial size.' : 'Previously tested.'} ${rec.reason || ''}`
+      ? `${rec.status === 'trial' ? 'Trial size.' : rec.status === 'balanced' ? 'No resize needed.' : 'Previously tested.'} ${rec.reason || ''}`
       : [rec?.message || 'Inspect replays to get a suggestion.', rec?.reason].filter(Boolean).join(' ');
     $('areaSuggestionDetails').textContent = [suggestionDetails, rec?.rotationHint?.message, rec?.rotationHint?.reason]
       .filter(Boolean).join(' ');
@@ -143,12 +236,12 @@
           'Current inspection session',
           `${evidence.inspected.toLocaleString()} inspected`,
           `${evidence.eligible.toLocaleString()} meet the initial comparison checks`,
+          Number.isFinite(evidence.directionalStops) ? `${evidence.directionalStops.toLocaleString()} directional cursor stops across ${evidence.comparableGroups.toLocaleString()} setups` : '',
           evidence.needsReinspection ? `${evidence.needsReinspection.toLocaleString()} need reinspection` : '',
         ].filter(Boolean).join(' · ')
       : 'Current inspection session · 0 inspected';
     const diagrams = [
       ['currentAreaShape', currentArea],
-      ['replayAreaShape', inspectedArea],
       ['suggestedAreaShape', rec?.suggestedArea],
     ];
     const valid = area => Number.isFinite(area?.width) && Number.isFinite(area?.height) &&
@@ -218,7 +311,7 @@
   }
   async function loadStatus() {
     try {
-      state.status = await api('/api/status');
+      state.status = await api('/api/status', {signal:AbortSignal.timeout(5000)});
       setConnection('online', 'Local app connected');
       updateClientHeader();
       return true;
@@ -469,6 +562,20 @@
     const area = getCurrentArea();
     return [area.width, area.height].every(value => Number.isFinite(value) && value > 0 && value <= 1000) ? area : null;
   }
+  function rememberStabilityReplay(response, replay) {
+    if (!response.history?.id || !response.summary) return;
+    stabilityPlays.set(response.history.id, {
+      summary:response.summary,
+      replay:response.replay,
+      area:response.history.area,
+      title:response.beatmap?.title || replay.title || replay.name,
+    });
+    // A large inspection batch must not rebuild the whole stability dashboard
+    // once per replay. Render once after the batch (or immediately for a
+    // single replay inspected outside a batch).
+    if (!comparing && !importingManualReplays && !$('stabilityView').classList.contains('hidden')) renderStability();
+    sessionRecommendation = null;
+  }
   async function inspectReplay(replay, area, options = {}) {
     const started = Date.now();
     while (true) {
@@ -479,9 +586,11 @@
             areaId:area.id || '', client:replay.client || $('importClient').value, deferMap:'true',
             summaryOnly:String(options.summaryOnly === true), viewOnly:String(options.viewOnly === true),
           });
-          return await api(`/api/import/analyze?${params}`, {
+          const response = await api(`/api/import/analyze?${params}`, {
             method:'POST', headers:{'Content-Type':'application/octet-stream'}, body:replay.file, signal:AbortSignal.timeout(70000),
           });
+          rememberStabilityReplay(response, replay);
+          return response;
         }
         const response = await api('/api/analyze', {
           method:'POST', signal:AbortSignal.timeout(20000),
@@ -491,14 +600,8 @@
         if (response.history?.id) {
           sessionRecommendationRequest++;
           sessionInspectedIds.add(response.history.id);
-          stabilityPlays.set(response.history.id, {
-            summary:response.summary,
-            replay:response.replay,
-            area:response.history.area,
-            title:response.beatmap?.title || replay.title || replay.name,
-          });
-          if (!$('stabilityView').classList.contains('hidden')) renderStability();
-          sessionRecommendation = null;
+          persistSessionInspectedIds();
+          rememberStabilityReplay(response, replay);
         }
         return response;
       } catch (error) {
@@ -571,6 +674,7 @@
     }
     const plays = [...checkedReplays.values()];
     sessionInspectedIds.clear();
+    persistSessionInspectedIds();
     sessionRecommendationRequest++;
     sessionRecommendation = null;
     renderRecommendation();
@@ -588,7 +692,7 @@
     try {
       let waiting = [];
       let completed = 0;
-      async function inspectOne(replay) {
+      async function inspectOne(replay, retry = true) {
         updateBatchControls(`${completed} of ${plays.length} processed · ${replay.title || replay.name}`);
         setReplayProgress(replay.path, 'Inspecting…', null);
         try {
@@ -601,6 +705,10 @@
           if (result.history?.id) ids.push(result.history.id);
           setReplayProgress(replay.path, 'Inspected · click to view', 1);
         } catch (error) {
+          if (error.code === 'LOCAL_REQUEST_FAILED') {
+            if (!await loadStatus()) throw error;
+            if (retry) return inspectOne(replay, false);
+          }
           if (error.code === 'STABILITY_ANALYZER_OUTDATED') {
             setReplayProgress(replay.path, 'Waiting for updated analyzer', 0);
             throw error;
@@ -610,9 +718,8 @@
             setReplayProgress(replay.path, 'Waiting for map scan…', null);
             return;
           }
-          failures.push(replay.title || replay.name);
+          failures.push(`${replay.title || replay.name}: ${error.message}`);
           setReplayProgress(replay.path, error.message, 0);
-          if (error instanceof TypeError) throw error;
         }
         progress.value = ++completed;
       }
@@ -630,16 +737,22 @@
       checkedRecommendation = result;
       sessionRecommendation = result;
       message = `${result.plays.toLocaleString()} unique plays analyzed.`;
-      if (failures.length) message += ` Couldn’t analyze ${failures.length}. First: ${failures[0]}.`;
+      if (failures.length) message += ` Couldn’t analyze ${failures.length}. ${failures[0]}`;
       if (waiting.length) message += ` ${waiting.length} need another inspection after beatmap lookup finishes.`;
       renderRecommendation();
       await loadHistory();
       $('suggestionPanel').scrollIntoView({block:'nearest'});
     } catch (error) {
-      message = error instanceof TypeError ? 'The local app disconnected. Your selection is still checked. Try comparing again when it reconnects.' : error.message;
-      if (error instanceof TypeError) scheduleReconnect();
+      if (error.code === 'LOCAL_REQUEST_FAILED') {
+        const connected = await loadStatus();
+        message = connected ? 'The last request failed. Your selection is still checked.' : 'The local app is unavailable. Your selection is still checked.';
+        if (!connected) scheduleReconnect();
+      } else {
+        message = error.message;
+      }
     } finally {
       comparing = false;
+      if (!$('stabilityView').classList.contains('hidden')) renderStability();
       for (const replay of plays) {
         const status = replayProgress.get(replay.path);
         if (status?.value === null || status?.text === 'Queued') setReplayProgress(replay.path, 'Inspection paused. Try again.', 0);
@@ -733,7 +846,7 @@
     status.textContent = 'Loading recommendations from imported replays…';
     $('loadImportRecommendations').disabled = true;
     try {
-      const data = await api('/api/import/recommendations');
+      const data = await api(`/api/import/recommendations?useMeasuredResize=${getComparisonSettings().useMeasuredResize}`);
       if (request !== importRecommendationRequest) return false;
       importRecommendations = Array.isArray(data.players) ? data.players : [];
       select.replaceChildren(new Option(importRecommendations.length ? 'Choose a player…' : 'No imported players yet', ''));
@@ -844,6 +957,7 @@
     const refreshed = await loadImportRecommendations();
     for (const item of selected) if (!failedItemIds.has(item.id)) selectedManualImports.delete(item.id);
     importingManualReplays = false;
+    if (!$('stabilityView').classList.contains('hidden')) renderStability();
     renderManualImports();
     renderImportRecommendation();
     const notRun = chosen.length - selected.length;
@@ -942,8 +1056,10 @@
       if (request !== analysisRequest) return;
       const historyMeta = response.history || {};
       const duplicate = Boolean(historyMeta.duplicate ?? response.duplicate);
+      const reinspected = Boolean(historyMeta.reinspected);
       const areaUpdated = Boolean(historyMeta.areaUpdated ?? response.areaUpdated);
-      if (duplicate && areaUpdated) showToast('Replay already analyzed. Its saved area metadata was updated.');
+      if (duplicate && reinspected) showToast(areaUpdated ? 'Replay reinspected. Its cursor-stop data and saved area were updated.' : 'Replay reinspected. Its cursor-stop data was updated for area suggestions.');
+      else if (duplicate && areaUpdated) showToast('Replay already analyzed. Its saved area metadata was updated.');
       else if (duplicate) showToast('Replay already analyzed. History keeps one entry per replay.');
       else if (historyMeta.recorded === false || response.recorded === false) showToast('Analysis complete. This play was not added to area comparison history.');
       else showToast(area ? 'Analysis complete. This play was added to area history.' : 'Analysis complete without tablet area metadata.');
@@ -956,9 +1072,8 @@
       el.confidenceTag.textContent = 'Needs attention'; el.confidenceTag.className = 'confidence-tag warn';
       el.confidenceTag.insertAdjacentHTML('afterbegin', '<i></i>');
       el.analyzePrompt.querySelector('strong').textContent = 'Replay analysis did not finish';
-      const message = error instanceof TypeError ? 'The local app lost its connection. Select the replay again when the server reconnects.' : error.message;
-      prompt.textContent = message;
-      if (error instanceof TypeError) scheduleReconnect();
+      prompt.textContent = error.message;
+      if (error.code === 'LOCAL_REQUEST_FAILED') scheduleReconnect();
     }
   }
   function renderAnalysis(analysis, envelope = {}) {
@@ -1134,9 +1249,14 @@
     if (selected) {
       const event = selected, aim = event.aim;
       const kind = classifyTrajectory(event);
-      const label = kind === 'over' ? 'Overshoot' : kind === 'under' ? 'Undershoot' : 'Centered';
+      const severity = aim.trajectory.directionSeverity;
+      const label = severity === 'far-overshoot' ? 'Far overshoot'
+        : severity === 'far-undershoot' ? 'Far undershoot'
+          : kind === 'over' ? 'Overshoot' : kind === 'under' ? 'Undershoot' : 'Centered';
       $('mapSelectedNoteTitle').textContent = `Note ${Number(event.objectIndex) + 1} · ${label}`;
-      const direction = kind === 'over' ? 'stopped long along its approach' : kind === 'under' ? 'stopped short along its approach' : 'stopped near the approach point';
+      const direction = severity === 'far-overshoot' ? 'stopped more than one full circle radius beyond the target along its approach'
+        : severity === 'far-undershoot' ? 'stopped more than one full circle radius short of the target along its approach'
+          : kind === 'over' ? 'stopped long along its approach' : kind === 'under' ? 'stopped short along its approach' : 'stopped near the approach point';
       const entry = aim.trajectory.lateralMiss === true ? 'side-offset miss' : aim.trajectory.enteredCircle === true ? 'path entered the circle' : 'stopped before entering the circle';
       $('mapSelectedNoteDetails').textContent = `${Number(aim.distanceRadii).toFixed(2)} circle radii from center · ${direction} · ${entry} · stop (${Math.round(aim.stop.x)}, ${Math.round(aim.stop.y)})`;
     }
@@ -1250,7 +1370,7 @@
   async function refreshSessionRecommendation() {
     const request = ++sessionRecommendationRequest;
     const ids = [...sessionInspectedIds];
-    const result = await api('/api/compare', {method:'POST', body:JSON.stringify({ids})});
+    const result = await api('/api/compare', {method:'POST', body:JSON.stringify({ids, settings:getComparisonSettings()})});
     if (request !== sessionRecommendationRequest) return false;
     sessionRecommendation = result;
     renderRecommendation();
@@ -1263,6 +1383,15 @@
       if (request !== historyRequest) return;
       state.history = Array.isArray(data) ? data : (data.records || data.history || []);
       state.recommendation = data.recommendation || null;
+      if (recoverRecentSession) {
+        recoverRecentSession = false;
+        try {
+          const recent = await api('/api/history/recent-session');
+          if (request !== historyRequest) return;
+          if (Array.isArray(recent.ids)) for (const id of recent.ids) if (typeof id === 'string') sessionInspectedIds.add(id);
+          persistSessionInspectedIds();
+        } catch { persistSessionInspectedIds(); }
+      }
       renderHistory();
       await refreshSessionRecommendation();
       return true;
@@ -1327,7 +1456,9 @@
     try {
       const root = window.orbitDesktop
         ? await window.orbitDesktop.chooseFolder(client, current)
-        : window.prompt(`Enter the ${clientName(client)} data folder path to scan:`, current);
+        : window.__TAURI__?.core?.invoke
+          ? await window.__TAURI__.core.invoke('choose_folder', {client, current})
+          : window.prompt(`Enter the ${clientName(client)} data folder path to scan:`, current);
       if (root === null) return;
       const body = { [client === 'lazer' ? 'lazerRoot' : 'stableRoot']: root.trim() };
       await api('/api/roots', { method: 'POST', body: JSON.stringify(body) });
@@ -1486,29 +1617,10 @@
   function renderStability() {
     const results = $('stabilityResults');
     results.replaceChildren();
-    const groups = new Map();
-    let tooFewStops = 0;
-    let missingMetrics = 0;
-    let included = 0;
-    for (const [id, {summary, replay, area, title}] of stabilityPlays) {
-      if (!Number.isFinite(summary?.trajectorySamples) || summary.trajectorySamples < 5) {
-        tooFewStops++;
-        continue;
-      }
-      if (!Number.isFinite(summary.aimSpreadAlong) || !Number.isFinite(summary.aimSpreadSide)) {
-        missingMetrics++;
-        continue;
-      }
-      const player = replay?.playerName?.trim() || 'Unknown player';
-      const unknownPlayer = player.toLowerCase() === 'unknown player';
-      const dimensions = areaText(area, 'Area not recorded');
-      const key = JSON.stringify([unknownPlayer ? id : player.toLowerCase(), replay?.client, dimensions, replay?.modKey]);
-      if (!groups.has(key)) {
-        groups.set(key, {player, client:replay?.client, dimensions, mods:replay?.mods, title:unknownPlayer ? title : '', summaries:[]});
-      }
-      groups.get(key).summaries.push(summary);
-      included++;
-    }
+    const players = new Map();
+    const minMapPlays = Number($('stabilityRepeatCount')?.value) || 1;
+    let usablePlays = 0;
+    let mapCount = 0;
     const median = values => {
       const sorted = [...values].sort((a, b) => a - b);
       return (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2;
@@ -1517,43 +1629,635 @@
       const element = document.createElement(tag);
       element.textContent = content;
       parent.append(element);
+      return element;
     };
-    const status = [];
-    if (stabilityPlays.size) status.push(`${included} of ${stabilityPlays.size} inspected plays shown.`);
-    else status.push('Inspect a replay in Replay lab to start.');
-    if (tooFewStops) status.push(`${tooFewStops} had fewer than five measurable cursor stops.`);
-    if (missingMetrics) status.push(`${missingMetrics} did not return stability data. Reinspect them in the updated preview.`);
-    $('stabilityStatus').textContent = status.join(' ');
-    for (const {player, client, dimensions, mods, title, summaries} of groups.values()) {
+    for (const [id, {summary, replay, area, title}] of stabilityPlays) {
+      const player = replay?.playerName?.trim() || 'Unknown player';
+      const playerKey = player.toLowerCase() === 'unknown player' ? `unknown:${id}` : player.toLowerCase();
+      const mapName = title || [replay?.artist, replay?.title].filter(Boolean).join(' - ') || 'Unknown map';
+      const dimensions = areaText(area, 'Area not recorded');
+      const client = replay?.client || 'Unknown client';
+      const playerGroup = players.get(playerKey) || {player, maps:new Map()};
+      const mapKey = JSON.stringify([replay?.beatmapHash || mapName.toLowerCase(), client, dimensions]);
+      const map = playerGroup.maps.get(mapKey) || {title:mapName, plays:0, summaries:[]};
+      map.plays++;
+      if (Number(summary?.trajectorySamples) > 0 && Number.isFinite(summary?.aimSpreadAlong) && Number.isFinite(summary?.aimSpreadSide)) {
+        map.summaries.push(summary);
+        usablePlays++;
+      }
+      playerGroup.maps.set(mapKey, map);
+      players.set(playerKey, playerGroup);
+    }
+    mapCount = [...players.values()].reduce((total, player) => total + player.maps.size, 0);
+    $('stabilityStatus').textContent = usablePlays
+      ? `${usablePlays.toLocaleString()} plays analyzed across ${mapCount.toLocaleString()} maps`
+      : 'Inspect plays in Replay lab to see how steady your aim is.';
+    if (!players.size || !usablePlays) {
+      if (stabilityPlays.size) append(results, 'p', 'No measurable cursor stops in these plays yet.');
+      return;
+    }
+    for (const {player, maps} of players.values()) {
+      const summaries = [...maps.values()].flatMap(map => map.summaries);
+      if (!summaries.length) continue;
       const card = document.createElement('article');
-      card.className = 'panel area-reading';
+      card.className = 'panel area-reading stability-card';
       results.append(card);
-      append(card, 'h2', [player, title, client ? clientName(client) : 'Unknown client', dimensions, mods?.join(' + ') || 'No Mod'].filter(Boolean).join(' · '));
+      append(card, 'p', player);
       const along = median(summaries.map(summary => summary.aimSpreadAlong));
       const side = median(summaries.map(summary => summary.aimSpreadSide));
-      const bias = median(summaries.map(summary => summary.medianSignedLandingErrorRadii));
-      const stops = summaries.reduce((total, summary) => total + summary.trajectorySamples, 0);
-      const targets = summaries.reduce((total, summary) => total + summary.trajectoryCandidates, 0);
-      append(card, 'strong', `${along.toFixed(2)} along · ${side.toFixed(2)} sideways`);
-      append(card, 'p', `Typical spread in circle radii from your usual stop, across ${summaries.length} ${summaries.length === 1 ? 'play' : 'plays'} and ${stops} measured stops. Lower means tighter aim.`);
-      if (targets > 0) append(card, 'p', `Measured ${stops} of ${targets} target circles (${Math.round(100 * stops / targets)}%).`);
-      if (Number.isFinite(bias) && Math.abs(bias) >= 0.005) {
-        append(card, 'p', `Your typical stop was ${Math.abs(bias).toFixed(2)} circle radii ${bias < 0 ? 'short of' : 'past'} the center.`);
-      }
-      const limited = summaries.length < 3 || summaries.some(summary =>
-        summary.trajectorySamples < 20 || summary.trajectoryCoverage < 0.4);
-      if (limited) append(card, 'p', 'Early read. A small sample or low coverage can miss parts of your aim pattern.');
+      const spread = Math.max(along, side);
+      const stops = summaries.reduce((total, summary) => total + (Number(summary.trajectorySamples) || 0), 0);
+      const targets = summaries.reduce((total, summary) => total + (Number(summary.trajectoryCandidates) || 0), 0);
+      const repeatedMaps = [...maps.values()].filter(map => map.plays >= minMapPlays).length;
+      const verdict = spread <= 0.25 ? 'Steady aim' : spread <= 0.5 ? 'Room to improve' : 'Inconsistent aim';
+      const heading = append(card, 'h2', verdict);
+      heading.dataset.rating = spread <= 0.25 ? 'steady' : spread <= 0.5 ? 'mixed' : 'inconsistent';
       append(card, 'p', side > along
-        ? 'Sideways variation is larger. Try a slower map with wide jumps and focus on moving directly toward each circle before changing direction.'
-        : 'Variation along the approach is at least as large as sideways variation. Try a slower jump map with alternating short and long jumps. Focus on stopping at each center before moving on.');
-      append(card, 'p', 'Repeat the same maps with the same setup and compare your spread after practice.');
+        ? 'Biggest issue: sideways aim drift. Try slower, wider jumps and aim straight at each circle.'
+        : 'Biggest issue: aim varies along the jump. Try slower maps and stop on each circle before moving on.');
+      append(card, 'p', `${summaries.length.toLocaleString()} replays · ${maps.size.toLocaleString()} maps · ${stops.toLocaleString()} measured stops · ${targets ? Math.round(100 * stops / targets) : 0}% coverage`);
+      append(card, 'p', repeatedMaps
+        ? `${repeatedMaps} maps meet your ${minMapPlays}-replay setting.`
+        : `Only 1 replay per map so far. Repeating a map ${minMapPlays} times gives a firmer comparison.`);
+      const details = append(card, 'details', '');
+      append(details, 'summary', 'Map-by-map details');
+      for (const map of [...maps.values()].sort((a, b) => b.plays - a.plays)) {
+        const row = append(details, 'div', '');
+        row.className = 'stability-map-row';
+        append(row, 'strong', `${map.title} · ${map.plays} ${map.plays === 1 ? 'replay' : 'replays'}`);
+        if (map.summaries.length) {
+          const mapAlong = median(map.summaries.map(summary => summary.aimSpreadAlong));
+          const mapSide = median(map.summaries.map(summary => summary.aimSpreadSide));
+          append(row, 'span', ` · ${mapAlong.toFixed(2)} forward/back, ${mapSide.toFixed(2)} sideways`);
+        } else append(row, 'span', ' · no measurable stops');
+      }
     }
   }
+  const tapLab = {rows: [], checked: new Map(), results: [], evidence: new Map(), progress: new Map(), progressElements: new Map(), request: 0, loaded: false, busy: false, scanning: false, timer: null};
+  const tapBatchStorageKey = 'whitecat-tap-flow-last-inspection-v2';
+  function tapVisibleReplays() {
+    const query = $('tapReplaySearch').value.trim().toLowerCase();
+    const source = $('tapReplaySource').value;
+    const player = $('tapReplayPlayer').value;
+    return tapLab.rows.filter(row => (source === 'both' || row.source === source) &&
+      (player === 'all' || (row.playerName || '').toLowerCase() === player) &&
+      (!query || [row.title, row.artist, row.difficulty, row.playerName, row.name].some(value => value?.toLowerCase().includes(query))));
+  }
+  function refreshTapPlayers() {
+    const picker = $('tapReplayPlayer');
+    const selected = picker.value;
+    const names = new Map(tapLab.rows.filter(row => row.playerName).map(row => [row.playerName.toLowerCase(), row.playerName]));
+    picker.replaceChildren(new Option('All players', 'all'));
+    for (const [key, name] of [...names].sort((a, b) => a[1].localeCompare(b[1]))) picker.add(new Option(name, key));
+    if (names.has(selected)) picker.value = selected;
+  }
+  function renderTapSelection() {
+    const list = $('tapReplayList');
+    const visible = tapVisibleReplays();
+    const rows = document.createDocumentFragment();
+    tapLab.progressElements.clear();
+    for (const [index, replay] of visible.entries()) {
+      const label = document.createElement('label');
+      label.className = 'tap-flow-replay-row';
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      const title = replay.title || replay.name || 'Untitled map';
+      check.setAttribute('aria-label', `Include ${title} ${replay.difficulty || ''}`);
+      check.checked = tapLab.checked.has(replay.path);
+      check.disabled = tapLab.busy;
+      check.addEventListener('change', () => {
+        if (check.checked && tapLab.checked.size >= maxCheckedReplays) {
+          check.checked = false;
+          $('tapInspectStatus').textContent = `Select up to ${maxCheckedReplays.toLocaleString()} plays at a time.`;
+          return;
+        }
+        if (check.checked) tapLab.checked.set(replay.path, replay);
+        else tapLab.checked.delete(replay.path);
+        updateTapControls();
+      });
+      const tint = ['', 'tint-blue', 'tint-green', 'tint-gold'][index % 4];
+      const thumb = document.createElement('span');
+      thumb.className = `map-thumb ${tint}`;
+      thumb.setAttribute('aria-hidden', 'true');
+      thumb.innerHTML = `<b>${escapeText((title.trim()[0] || '♪').toUpperCase())}</b>`;
+      const meta = document.createElement('span');
+      meta.className = 'replay-meta';
+      const source = {score:'Local score', saved:'Saved export'}[replay.source];
+      const time = replayTime(replay);
+      const subtitle = [replay.playerName || 'Unknown player', replay.artist, Number.isFinite(time) ? fmtDate(new Date(time)) : replay.date, replay.client, source].filter(Boolean).join(' · ');
+      for (const [className, value] of [['replay-title', title], ['replay-artist', subtitle], ['replay-difficulty', replay.difficulty || 'Difficulty unavailable']]) {
+        const text = document.createElement('span');
+        text.className = className;
+        text.textContent = value;
+        meta.append(text);
+      }
+      const progress = document.createElement('span');
+      progress.className = 'replay-inspect-state hidden';
+      progress.innerHTML = '<progress max="1" aria-label="Tap inspection"></progress><span></span>';
+      tapLab.progressElements.set(replay.path, progress);
+      showTapProgress(replay.path);
+      meta.append(progress);
+      label.append(check, thumb, meta);
+      rows.append(label);
+    }
+    if (visible.length) list.replaceChildren(rows);
+    else list.textContent = tapLab.scanning ? 'Looking for replays…' : 'No matching replays.';
+    updateTapControls();
+  }
+  function showTapProgress(path) {
+    const el = tapLab.progressElements.get(path);
+    const status = tapLab.progress.get(path);
+    if (!el || !status) return;
+    el.classList.remove('hidden');
+    if (status.value === null) el.firstElementChild.removeAttribute('value');
+    else el.firstElementChild.value = status.value;
+    el.lastElementChild.textContent = status.text;
+  }
+  function setTapProgress(path, text, value) {
+    tapLab.progress.set(path, {text, value});
+    showTapProgress(path);
+  }
+  function updateTapControls() {
+    const count = tapLab.checked.size;
+    $('tapReplaySelectedCount').textContent = `${count.toLocaleString()} selected`;
+    $('inspectTapReplays').disabled = tapLab.busy || count === 0;
+    $('tapSuggestArea').disabled = tapLab.busy || tapLab.results.length === 0;
+    $('tapSuggestArea').textContent = tapLab.busy ? 'Waiting for inspection…' : 'Suggest area from inspected replays';
+    $('tapReplaySelectAll').disabled = tapLab.busy || tapLab.range !== Number($('tapReplayRange').value) || count >= maxCheckedReplays || !tapVisibleReplays().some(row => !tapLab.checked.has(row.path));
+    $('tapReplayClear').disabled = tapLab.busy || count === 0;
+    for (const id of ['tapReplayClient', 'tapReplayRange', 'tapReplaySource', 'tapReplayPlayer', 'tapReplaySearch']) $(id).disabled = tapLab.busy;
+    $('inspectTapReplays').textContent = count ? `Inspect ${count} selected ${count === 1 ? 'play' : 'plays'}` : 'Inspect selected plays';
+    renderTapAreaDiagrams();
+  }
+  function renderTapAreaDiagrams() {
+    const area = inspectionArea();
+    const suggested = tapLab.suggested;
+    $('tapCurrentArea').textContent = area ? `${area.name} · ${fmtNum(area.width, 2)} × ${fmtNum(area.height, 2)} mm` : 'Choose the area used for these plays.';
+    $('tapSuggestedAreaReading').textContent = areaText(suggested, 'No suggestion yet');
+    const scale = Math.min(144 / Math.max(1, area?.width || 0, suggested?.width || 0), 78 / Math.max(1, area?.height || 0, suggested?.height || 0));
+    for (const [prefix, size] of [['tapCurrentArea', area], ['tapSuggestedArea', suggested]]) {
+      $(`${prefix}Diagram`).classList.toggle('hidden', !size);
+      const shape = $(`${prefix}Shape`);
+      shape.classList.toggle('hidden', !size);
+      if (size) {
+        shape.style.width = `${size.width * scale}px`;
+        shape.style.height = `${size.height * scale}px`;
+      }
+    }
+  }
+  async function loadTapReplays() {
+    clearTimeout(tapLab.timer);
+    const request = ++tapLab.request;
+    const client = $('tapReplayClient').value;
+    const range = Number($('tapReplayRange').value);
+    if (tapLab.range !== range) {
+      tapLab.range = range;
+      tapLab.since = range === 0 ? 0 : replayDateStart(range, new Date());
+    }
+    const since = tapLab.since;
+    const clients = client === 'both' ? ['stable', 'lazer'] : [client];
+    tapLab.scanning = true;
+    const results = await Promise.allSettled(clients.map(name => api(`/api/replays?client=${name}&since=${since}`, {signal:AbortSignal.timeout(25000)})));
+    if (request !== tapLab.request) return;
+    tapLab.loaded = results.some(result => result.status === 'fulfilled');
+    tapLab.scanning = results.some(result => result.value?.scanning);
+    tapLab.rows = results.flatMap(({value}) => value?.replays || (Array.isArray(value) ? value : []))
+      .sort((a, b) => replayTime(b) - replayTime(a));
+    refreshTapPlayers();
+    renderTapSelection();
+    if (!tapLab.loaded && !tapLab.busy) $('tapInspectStatus').textContent = 'Could not load replays. Change the range or reopen this tab to retry.';
+    if (tapLab.scanning && !$('tapFlowView').classList.contains('hidden')) tapLab.timer = setTimeout(loadTapReplays, 7000);
+  }
+  function renderTapFlow(analysis) {
+    const root = $('tapFlowResults');
+    if (!root) return;
+    const timing = analysis?.tapTiming || analysis?.timing || {};
+    const events = analysis?.timingEvents || analysis?.tapEvents || [];
+    const early = Number(timing.early ?? analysis?.summary?.early) || 0;
+    const onTime = Number(timing.onTime ?? timing.nearZero ?? analysis?.summary?.nearZero) || 0;
+    const late = Number(timing.late ?? analysis?.summary?.late) || 0;
+    if (!events.length && !early && !onTime && !late) {
+      root.textContent = analysis ? 'No taps could be matched on this replay.' : 'Inspect a replay to see its tap timing here.';
+      return;
+    }
+    root.replaceChildren();
+    if (Number.isFinite(timing.medianOffsetMs)) {
+      const readout = document.createElement('p');
+      const offset = timing.medianOffsetMs;
+      readout.textContent = Math.abs(offset) <= 10 ? 'Typical tap: on time' : `Typical tap: ${fmtNum(Math.abs(offset))} ms ${offset < 0 ? 'early' : 'late'}`;
+      root.append(readout);
+    }
+    const stats = document.createElement('div'); stats.className = 'tap-flow-stats'; root.append(stats);
+    for (const [label, count] of [['Early', early], ['On time', onTime], ['Late', late]]) {
+      const card = document.createElement('div'); card.className = 'tap-flow-stat';
+      const strong = document.createElement('strong'); strong.textContent = String(count); card.append(strong);
+      card.append(document.createTextNode(label)); stats.append(card);
+    }
+    if (early + onTime + late) {
+      const spread = document.createElement('div');
+      spread.className = 'tap-flow-spread';
+      spread.setAttribute('role', 'img');
+      spread.setAttribute('aria-label', `${early} early, ${onTime} on time, ${late} late`);
+      for (const [count, color] of [[early, 'var(--blue)'], [onTime, 'var(--mint)'], [late, 'var(--pink)']]) {
+        if (!count) continue;
+        const segment = document.createElement('span');
+        segment.style.flexGrow = String(count);
+        segment.style.background = color;
+        spread.append(segment);
+      }
+      root.append(spread);
+    }
+    const aligned = events.filter(event => event.aimInsideCircle === true).length;
+    const measuredAim = events.filter(event => Number.isFinite(event.aimDistanceRadii)).length;
+    const alignment = document.createElement('section'); alignment.className = 'tap-flow-alignment';
+    const heading = document.createElement('h2'); heading.textContent = 'Aim when you tapped'; alignment.append(heading);
+    const summary = document.createElement('p');
+    summary.textContent = measuredAim
+      ? `${aligned} of ${measuredAim} measured taps were inside the hit circle.`
+      : 'Aim-at-tap data is not available for this replay yet.';
+    alignment.append(summary);
+    if (analysis.clickAim?.matched) {
+      const direction = document.createElement('p');
+      const {overshoots, undershoots, side} = analysis.clickAim;
+      direction.textContent = `${overshoots} overaim · ${undershoots} underaim${Number.isFinite(side) ? ` · ${side} sideways` : ''}`;
+      alignment.append(direction);
+    }
+    const plotted = events.filter(event => Number.isFinite(event.aimOffsetRadii?.x) && Number.isFinite(event.aimOffsetRadii?.y));
+    if (plotted.length) {
+      const plot = document.createElement('canvas');
+      plot.width = 480;
+      plot.height = 240;
+      plot.style.cssText = 'display:block;width:100%;max-width:480px;background:#15161a;border-radius:8px';
+      plot.setAttribute('role', 'img');
+      plot.setAttribute('aria-label', 'Cursor positions relative to the hit circle at each tap. Blue is early, pink is late, and green is on time.');
+      const ctx = plot.getContext('2d');
+      const radius = 52;
+      ctx.translate(plot.width / 2, plot.height / 2);
+      ctx.strokeStyle = '#85808c';
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 0.62;
+      const colors = {early:'#8ba2ff', late:'#ff7194', 'on-time':'#9edfc8'};
+      for (const event of plotted) {
+        const x = event.aimOffsetRadii.x * radius;
+        const y = event.aimOffsetRadii.y * radius;
+        if (Math.abs(x) > plot.width / 2 - 3 || Math.abs(y) > plot.height / 2 - 3) continue;
+        ctx.fillStyle = colors[event.category] || '#9edfc8';
+        ctx.beginPath();
+        ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const legend = document.createElement('p');
+      legend.textContent = 'Cursor at tap · Blue: early · Green: on time · Pink: late';
+      alignment.append(plot, legend);
+    }
+    if (events.length) {
+      const list = document.createElement('div'); list.className = 'tap-flow-events'; alignment.append(list);
+      for (const event of events) {
+        const row = document.createElement('div'); row.className = 'tap-flow-event';
+        const note = document.createElement('strong'); note.textContent = `Note ${Number(event.objectIndex) + 1}`; row.append(note);
+        const offset = Number(event.offsetMs);
+        const timingLabel = event.category === 'unmatched' ? 'No tap matched' : `${offset > 0 ? '+' : ''}${offset} ms · ${event.category}`;
+        const tap = document.createElement('span'); tap.textContent = timingLabel; row.append(tap);
+        const distance = event.aimDistanceRadii;
+        const aim = document.createElement('span');
+        aim.textContent = Number.isFinite(distance) ? `${distance.toFixed(2)} circle radii from center${event.aimInsideCircle ? ' · inside' : ' · outside'}` : 'Aim at tap unavailable';
+        row.append(aim); list.append(row);
+      }
+    }
+    root.append(alignment);
+    const classic = analysis.legacyArea;
+    if (classic?.trajectorySamples) {
+      const readout = document.createElement('section');
+      readout.className = 'tap-flow-alignment';
+      const heading = document.createElement('h2');
+      heading.textContent = 'Cursor stops used for area';
+      const story = document.createElement('p');
+      story.textContent = `${classic.overshoots} overaim · ${classic.undershoots} underaim · ${Math.round(classic.trajectoryCoverage * 100)}% of circles measured`;
+      readout.append(heading, story);
+      root.append(readout);
+    }
+  }
+  async function showTapResult() {
+    const picker = $('tapReplayResultSelect');
+    const row = tapLab.results[Number(picker.value)];
+    if (!row) return;
+    renderTapFlow(row.detail || row.analysis);
+    if (row.detail || row.loading || tapLab.busy) return;
+    row.loading = true;
+    const status = document.createElement('p');
+    status.textContent = 'Loading cursor positions at each tap…';
+    $('tapFlowResults').append(status);
+    try {
+      row.detail = await api('/api/analyze', {method:'POST', signal:AbortSignal.timeout(60000),
+        body:JSON.stringify({replayPath:row.replay.path, area:row.area, tapOnly:true, viewOnly:true})});
+      if (tapLab.results[Number(picker.value)] === row) renderTapFlow(row.detail);
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      row.loading = false;
+    }
+  }
+  function recordTapAreaEvidence() {
+    const current = new Map();
+    tapLab.timingDataMissing = 0;
+    tapLab.timingDataSparse = 0;
+    for (const {analysis, replay, area} of tapLab.results) {
+      const player = analysis.replay?.playerName?.trim();
+      const client = analysis.replay?.client;
+      const aim = analysis.clickAim;
+      if (!player || player.toLowerCase() === 'unknown player' || !client || !aim) continue;
+      const onTimeAim = aim.byTiming?.onTime;
+      if (!onTimeAim) { tapLab.timingDataMissing++; continue; }
+      if (onTimeAim.measured < 5) { tapLab.timingDataSparse++; continue; }
+      const group = JSON.stringify([player.toLowerCase(), client]);
+      const totalCircles = Math.max(1, Number(analysis.summary?.circles) || onTimeAim.measured);
+      const row = {trajectorySamples:onTimeAim.measured, trajectoryCoverage:onTimeAim.measured / totalCircles,
+        meanAimErrorRadii:onTimeAim.sumErrorRadii / onTimeAim.measured,
+        overshoots:onTimeAim.overshoots, undershoots:onTimeAim.undershoots,
+        timing:analysis.tapTiming, area, player, group,
+        map:analysis.replay.beatmapHash, mods:analysis.replay.mods};
+      const identity = analysis.replayFileHash || replay.path;
+      tapLab.evidence.set(identity, row);
+      if (!current.has(group)) current.set(group, new Map());
+      current.get(group).set(identity, row);
+    }
+    return current;
+  }
+  function renderTapAreaSuggestion() {
+    const root = $('tapAreaSuggestion');
+    root.replaceChildren();
+    const add = (tag, text) => {
+      const el = document.createElement(tag);
+      el.textContent = text;
+      root.append(el);
+    };
+    const median = values => {
+      const sorted = [...values].sort((a, b) => a - b);
+      const middle = Math.floor(sorted.length / 2);
+      return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+    };
+    const current = recordTapAreaEvidence();
+    tapLab.suggested = null;
+    if (!current.size) {
+      add('strong', 'No area suggestion yet');
+      if (tapLab.timingDataMissing) add('p', `${tapLab.timingDataMissing} saved plays lack the new aim-by-timing breakdown. Reinspect them to separate early and late taps from on-time aim.`);
+      else if (tapLab.timingDataSparse) add('p', `${tapLab.timingDataSparse} plays had fewer than 5 on-time cursor positions. Inspect more plays with on-time taps.`);
+      else add('p', 'Inspect some plays to measure cursor position and aim direction on on-time taps.');
+      return;
+    }
+    const roundSize = value => Math.round(value * 100) / 100;
+    const areaKey = ({width,height}) => `${roundSize(width)}x${roundSize(height)}`;
+    const displayArea = ({width,height}) => `${width} × ${height}`;
+    const selectedPlayer = $('tapReplayPlayer')?.value || 'all';
+    const suggestedGroup = current.size === 1 ? current.keys().next().value :
+      selectedPlayer !== 'all' ? [...current.keys()].find(key => JSON.parse(key)[0] === selectedPlayer) : null;
+    for (const [group, rows] of current) {
+      const plays = [...rows.values()];
+      add('h3', `${plays[0].player} · ${plays.length} ${plays.length === 1 ? 'play' : 'plays'}`);
+      const timingCounts = plays.reduce((sum, row) => {
+        sum.early += Number(row.timing?.early) || 0;
+        sum.onTime += Number(row.timing?.onTime) || 0;
+        sum.late += Number(row.timing?.late) || 0;
+        return sum;
+      }, {early:0,onTime:0,late:0});
+      add('p', `Tap timing: ${timingCounts.early} early · ${timingCounts.onTime} on time · ${timingCounts.late} late. Area direction uses on-time taps only.`);
+      const qualifies = row => row.trajectorySamples >= 5 && row.trajectoryCoverage >= 0.5 &&
+        Number.isFinite(row.meanAimErrorRadii) && Number.isFinite(row.overshoots) && Number.isFinite(row.undershoots);
+      const eligible = [...tapLab.evidence.values()].filter(row => row.group === group && qualifies(row));
+      const currentEligible = plays.filter(qualifies);
+      const matches = new Map();
+      for (const row of eligible) {
+        const key = JSON.stringify([row.map, row.mods]);
+        if (!matches.has(key)) matches.set(key, new Map());
+        const areas = matches.get(key);
+        const size = areaKey(row.area);
+        if (!areas.has(size)) areas.set(size, []);
+        areas.get(size).push(row);
+      }
+      const baselines = new Map();
+      for (const row of currentEligible) {
+        if (row.overshoots + row.undershoots < 5) continue;
+        const key = areaKey(row.area);
+        if (!baselines.has(key)) baselines.set(key, []);
+        baselines.get(key).push(row);
+      }
+      let trial;
+      for (const items of baselines.values()) {
+        if (items.length < 3) continue;
+        const count = items.reduce((sum, row) => sum + row.overshoots + row.undershoots, 0);
+        const share = median(items.map(row => row.overshoots / (row.overshoots + row.undershoots)));
+        const over = share > 0.5;
+        const agreement = items.filter(row => over ? row.overshoots > row.undershoots : row.undershoots > row.overshoots).length / items.length;
+        if (count < 30 || Math.max(share, 1 - share) < 0.65 || agreement < 0.75) continue;
+        if (!trial || count > trial.count) trial = {items, over, count};
+      }
+      if (trial) {
+        const baseline = trial.items[0].area;
+        const factor = trial.over ? 1.05 : 0.95;
+        const suggested = {width:roundSize(baseline.width * factor), height:roundSize(baseline.height * factor)};
+        if (suggested.width > 0 && suggested.width <= 1000 && suggested.height > 0 && suggested.height <= 1000) {
+          if (group === suggestedGroup) tapLab.suggested = suggested;
+          add('strong', `Try ${displayArea(suggested)} mm as an experiment`);
+          const usedPositions = trial.items.reduce((sum, row) => sum + row.trajectorySamples, 0);
+          add('p', `${trial.over ? 'On on-time taps, your cursor aim consistently crossed past the circle' : 'On on-time taps, your cursor aim consistently fell short of the circle'} across ${trial.items.length} plays and ${usedPositions} tap positions on ${displayArea(baseline)} mm. Early and late taps stay visible above but do not decide area direction. A ${trial.over ? '5% larger area lowers sensitivity' : '5% smaller area raises sensitivity'}.`);
+          continue;
+        }
+      }
+      let comparison;
+      for (const areas of matches.values()) {
+        const candidates = [...areas.values()].filter(items => items.length >= 3 && items.reduce((sum, row) => sum + row.trajectorySamples, 0) >= 30)
+          .map(items => ({area:items.at(-1).area, error:median(items.map(row => row.meanAimErrorRadii)), coverage:median(items.map(row => row.trajectoryCoverage)), plays:items.length}))
+          .sort((a, b) => a.error - b.error);
+        const [best, next] = candidates;
+        if (!next) continue;
+        const improvement = next.error - best.error;
+        if (!comparison || improvement > comparison.improvement) comparison = {best, next, improvement};
+      }
+      if (!comparison) {
+        add('strong', 'No area change suggested yet');
+        add('p', `${currentEligible.length} of ${plays.length} unique plays qualify. Tap Flow needs at least 3 comparable plays and 30 on-time measured tap positions that agree on overaim or underaim. Plays with mods count.`);
+        continue;
+      }
+      const {best, next, improvement} = comparison;
+      if (next.error <= 0 || improvement / next.error < 0.05 || improvement < 0.03 || best.coverage < next.coverage - 0.05) {
+        add('strong', 'The areas are too close to call');
+        add('p', 'Try a few more plays on the same setup before changing areas.');
+        continue;
+      }
+      if (group === suggestedGroup) tapLab.suggested = best.area;
+      add('strong', `Try ${displayArea(best.area)} mm again`);
+      add('p', `Median aim error was ${fmtNum(best.error, 2)} circle radii over ${best.plays} plays, versus ${fmtNum(next.error, 2)} on ${displayArea(next.area)} mm.`);
+    }
+  }
+  function appendTapResult(analysis, replay, area) {
+    const picker = $('tapReplayResultSelect');
+    const title = analysis.beatmap?.title || replay.title || replay.name;
+    const player = analysis.replay?.playerName || replay.playerName || 'Unknown player';
+    picker.add(new Option(`${title} · ${player}`, String(tapLab.results.length)));
+    tapLab.results.push({analysis, replay, area});
+    picker.disabled = false;
+  }
+  function saveTapBatch() {
+    try { localStorage.setItem(tapBatchStorageKey, JSON.stringify({
+      results:tapLab.results.map(({analysis, replay, area}) => ({analysis, replay, area})),
+      counts:{total:tapLab.batch.total, processed:tapLab.batch.processed, failed:tapLab.batch.failed},
+    })); }
+    catch { /* The tab still keeps the batch in memory. */ }
+  }
+  function restoreTapBatch() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(tapBatchStorageKey));
+      const results = Array.isArray(saved) ? saved : saved?.results;
+      if (!Array.isArray(results) || !results.length) return;
+      const valid = results.slice(0, maxCheckedReplays).filter(row => row?.replay?.path && row.analysis?.tapOnly && row.area?.width > 0 && row.area?.height > 0);
+      if (!valid.length) return;
+      $('tapReplayResultSelect').replaceChildren();
+      for (const {analysis, replay, area} of valid) appendTapResult(analysis, replay, area);
+      $('tapInspectStatus').textContent = `${valid.length} plays from your last Tap Flow inspection.`;
+      const timingAware = valid.every(row => row.analysis.clickAim?.byTiming?.onTime);
+      $('tapAreaSuggestion').textContent = timingAware
+        ? 'Your last inspection is ready. Click Suggest area to use on-time taps.'
+        : 'Saved results need a timing-aware reinspection before they can guide an area change.';
+      renderTapFlow(valid[0].analysis);
+      const counts = saved?.counts;
+      const total = Number.isInteger(counts?.total) && counts.total >= valid.length && counts.total <= maxCheckedReplays ? counts.total : valid.length;
+      const processed = Number.isInteger(counts?.processed) ? Math.min(total, Math.max(valid.length, counts.processed)) : valid.length;
+      const failed = Number.isInteger(counts?.failed) ? Math.min(processed - valid.length, Math.max(0, counts.failed)) : 0;
+      tapLab.batch = {total, processed, failed};
+      renderTapBatchProgress();
+    } catch { /* A missing or unreadable batch starts a fresh tab. */ }
+  }
+  function renderTapBatchProgress() {
+    const batch = tapLab.batch;
+    if (!batch) return;
+    $('tapBatchProgressRegion').classList.remove('hidden');
+    const bar = $('tapBatchProgressBar');
+    bar.max = batch.total;
+    bar.value = batch.processed;
+    const inspected = tapLab.results.length;
+    const pending = batch.total - batch.processed;
+    const activeMap = tapLab.busy && batch.current && pending ? ` · ${batch.current}${batch.elapsed ? ` · ${batch.elapsed}s` : ''}` : '';
+    $('tapBatchProgressSummary').textContent = `${batch.processed} of ${batch.total} processed${activeMap}`;
+    const outcome = tapLab.busy ? '' : pending ? ' · Inspection paused' : ' · Finished';
+    $('tapBatchProgressDetail').textContent = `${inspected} inspected · ${batch.failed} failed · ${pending} left${outcome}`;
+  }
+  async function inspectTapReplays() {
+    if (tapLab.busy) return;
+    const plays = [...tapLab.checked.values()];
+    const status = $('tapInspectStatus');
+    const area = inspectionArea();
+    if (!area || !plays.length || plays.length > maxCheckedReplays) {
+      status.textContent = !area ? 'Choose the area you used for these plays first.' : `Select up to ${maxCheckedReplays.toLocaleString()} replays.`;
+      return;
+    }
+    tapLab.busy = true;
+    tapLab.results = [];
+    const batch = {total:plays.length, processed:0, failed:0, current:''};
+    tapLab.batch = batch;
+    tapLab.suggested = null;
+    tapLab.progress.clear();
+    for (const replay of plays) setTapProgress(replay.path, 'Queued', 0);
+    const picker = $('tapReplayResultSelect');
+    picker.replaceChildren();
+    picker.disabled = true;
+    status.textContent = '';
+    $('tapAreaSuggestion').textContent = 'Inspecting selected plays…';
+    renderTapFlow();
+    renderTapSelection();
+    renderTapBatchProgress();
+    const failures = [];
+    try {
+      for (const replay of plays) {
+        batch.current = replay.title || replay.name;
+        const replayStarted = Date.now();
+        const elapsedTimer = setInterval(() => {
+          batch.elapsed = Math.floor((Date.now() - replayStarted) / 1000);
+          renderTapBatchProgress();
+        }, 1000);
+        renderTapBatchProgress();
+        setTapProgress(replay.path, 'Inspecting…', null);
+        try {
+          const analysis = await api('/api/analyze', {method:'POST', signal:AbortSignal.timeout(60000),
+            body:JSON.stringify({replayPath:replay.path, area, tapOnly:true, viewOnly:true, summaryOnly:true})});
+          appendTapResult(analysis, replay, area);
+          setTapProgress(replay.path, 'Inspected', 1);
+          if (tapLab.results.length === 1) showTapResult();
+        } catch (error) {
+          failures.push(error.message);
+          batch.failed++;
+          setTapProgress(replay.path, error.message, 0);
+          if (error.code === 'LOCAL_REQUEST_FAILED' && !await loadStatus()) break;
+        } finally {
+          clearInterval(elapsedTimer);
+          batch.elapsed = 0;
+          batch.processed++;
+          renderTapBatchProgress();
+        }
+      }
+      status.textContent = failures.length ? `First error: ${failures[0]}` : '';
+      $('tapAreaSuggestion').textContent = tapLab.results.length ? 'Inspection complete. Click Suggest area to use these plays.' : 'No replays finished inspection. Try inspecting again.';
+    } finally {
+      tapLab.busy = false;
+      if (tapLab.results.length) {
+        recordTapAreaEvidence();
+        saveTapBatch();
+      }
+      for (const [path, status] of tapLab.progress) if (status.text === 'Queued') setTapProgress(path, 'Inspection paused', 0);
+      renderTapSelection();
+      renderTapBatchProgress();
+      void showTapResult();
+    }
+  }
+  $('tapReplayRange').addEventListener('input', () => {
+    $('tapReplayAgeValue').value = replayAgeLabel($('tapReplayRange').value);
+    $('tapReplayRange').setAttribute('aria-valuetext', $('tapReplayAgeValue').value);
+    updateTapControls();
+  });
+  for (const id of ['tapReplayClient', 'tapReplayRange']) $(id).addEventListener('change', () => {
+    tapLab.rows = [];
+    tapLab.scanning = true;
+    $('tapInspectStatus').textContent = '';
+    renderTapSelection();
+    void loadTapReplays();
+  });
+  for (const id of ['tapReplaySource', 'tapReplayPlayer', 'tapReplaySearch']) {
+    $(id).addEventListener(id === 'tapReplaySearch' ? 'input' : 'change', renderTapSelection);
+  }
+  $('tapReplaySelectAll').addEventListener('click', () => {
+    for (const replay of tapVisibleReplays()) {
+      if (tapLab.checked.size >= maxCheckedReplays) break;
+      tapLab.checked.set(replay.path, replay);
+    }
+    renderTapSelection();
+  });
+  $('tapReplayClear').addEventListener('click', () => {
+    tapLab.checked.clear();
+    renderTapSelection();
+  });
+  $('tapChooseArea').addEventListener('click', () => {
+    areaEditor.scrollIntoView({block:'nearest'});
+    el.areaWidth.focus({preventScroll:true});
+  });
+  $('tapReplayResultSelect').addEventListener('change', showTapResult);
+  $('inspectTapReplays').addEventListener('click', inspectTapReplays);
+  $('tapSuggestArea').addEventListener('click', () => {
+    if (tapLab.busy || !tapLab.results.length) return;
+    renderTapAreaSuggestion();
+    renderTapAreaDiagrams();
+  });
+  $('stabilityRepeatCount').addEventListener('change', renderStability);
   function showWorkspaceView(view) {
     $('replayView').classList.toggle('hidden', view !== 'replays');
     $('importView').classList.toggle('hidden', view !== 'imports');
     $('stabilityView').classList.toggle('hidden', view !== 'stability');
+    $('tapFlowView').classList.toggle('hidden', view !== 'tap-flow');
     $('stabilityViewButton').setAttribute('aria-pressed', String(view === 'stability'));
+    if (view === 'tap-flow') {
+      updateTapControls();
+      if (!tapLab.loaded || tapLab.scanning) void loadTapReplays();
+    }
     if (view === 'stability') renderStability();
     $('areaView').classList.toggle('hidden', view !== 'areas');
     $('replayViewButton').setAttribute('aria-pressed', String(view === 'replays'));
@@ -1563,6 +2267,7 @@
     $('importNav').classList.toggle('active', view === 'imports');
     $('areasNav').classList.toggle('active', view === 'areas');
     if (view === 'areas') $('areaEditorSlot').append(areaEditor);
+    else if (view === 'tap-flow') $('tapAreaEditorSlot').append(areaEditor);
     else areaEditorHome.after(areaEditor);
     if (view === 'imports') {
       renderManualImports();
@@ -1575,6 +2280,15 @@
   $('importViewButton').addEventListener('click', () => showWorkspaceView('imports'));
   $('stabilityViewButton').addEventListener('click', () => showWorkspaceView('stability'));
   $('areaViewButton').addEventListener('click', () => showWorkspaceView('areas'));
+  for (const id of comparisonSettingIds) $(id).addEventListener('change', saveComparisonSettings);
+  $('checkStrictness').addEventListener('input', applyStrictnessPreset);
+  $('checkStrictness').addEventListener('change', saveComparisonSettings);
+  $('useMeasuredResize').addEventListener('change', saveComparisonSettings);
+  $('resetComparisonSettings').addEventListener('click', () => {
+    $('checkStrictness').value = '3';
+    applyStrictnessPreset();
+    saveComparisonSettings();
+  });
   $('suggestFromHistory').addEventListener('click', async () => {
     const button = $('suggestFromHistory');
     const status = $('areaSuggestionStatus');
@@ -1596,12 +2310,14 @@
   });
 
   (async () => {
+    restoreComparisonSettings();
     try {
       const current = JSON.parse(localStorage.getItem('orbit-current-area'));
       if (current) for (const [field, input] of [['name', el.areaName], ['width', el.areaWidth], ['height', el.areaHeight]]) {
         if (typeof current[field] === 'string') input.value = current[field];
       }
     } catch { /* Keep the default editor values. */ }
+    restoreTapBatch();
     updateAreaRatio();
     const connected = await loadStatus();
     if (!connected) scheduleReconnect();
