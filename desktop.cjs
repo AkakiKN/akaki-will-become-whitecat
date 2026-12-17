@@ -14,7 +14,7 @@ app.setAppUserModelId('app.orbit.aimcoach');
 
 function showStartupError(error) {
   if (quitting) return;
-  dialog.showErrorBox('Orbit Aim Coach', error.message);
+  dialog.showErrorBox('Akaki will Become WhiteCat with this', error.message);
   app.quit();
 }
 
@@ -31,8 +31,8 @@ async function showWindow() {
     height: 900,
     minWidth: 720,
     minHeight: 540,
-    title: 'Starting Orbit…',
-    icon: path.join(__dirname, 'assets', 'orbit-icon.ico'),
+    title: 'Starting Akaki will Become WhiteCat with this…',
+    icon: path.join(__dirname, 'assets', 'whitecat.ico'),
     backgroundColor: '#101114',
     webPreferences: {
       session: orbitSession,
@@ -96,7 +96,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     backend.once('exit', code => {
       clearTimeout(timer);
-      showStartupError(new Error(`The local replay service stopped (code ${code}). Restart Orbit to continue.`));
+      showStartupError(new Error(`The local replay service stopped (code ${code}). Restart the app to continue.`));
     });
   }).catch(showStartupError);
 }

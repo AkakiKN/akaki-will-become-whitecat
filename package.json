@@ -1,7 +1,7 @@
 {
   "name": "osu-aim-coach",
-  "version": "0.2.1",
-  "productName": "Orbit Aim Coach",
+  "version": "0.2.2",
+  "productName": "Akaki will Become WhiteCat with this",
   "private": true,
   "description": "Local Windows replay analysis for osu!stable and osu!lazer",
   "main": "desktop.cjs",
@@ -20,17 +20,17 @@
   },
   "build": {
     "appId": "app.orbit.aimcoach",
-    "directories": { "output": "../outputs/orbit-desktop" },
+    "directories": { "output": "../outputs/whitecat-desktop" },
     "files": ["assets/**/*", "desktop.cjs", "preload.cjs", "server.js", "library.js", "parser.js", "public/**/*", "THIRD-PARTY-NOTICES.md"],
-    "win": { "icon": "assets/orbit-icon.ico", "signExecutable": false },
+    "win": { "icon": "assets/whitecat.ico", "signExecutable": false },
     "nsis": {
-      "artifactName": "Orbit-Aim-Coach-Setup-${version}-${arch}.${ext}",
+      "artifactName": "Akaki-Will-Become-WhiteCat-${version}-${arch}.${ext}",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "installerIcon": "assets/orbit-icon.ico",
-      "uninstallerIcon": "assets/orbit-icon.ico"
+      "installerIcon": "assets/whitecat.ico",
+      "uninstallerIcon": "assets/whitecat.ico"
     }
   },
   "engines": {

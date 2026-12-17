@@ -4,16 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101114">
-  <link rel="icon" type="image/png" href="/orbit-icon.png">
-  <title>Orbit — osu! replay lab</title>
+  <link rel="icon" type="image/png" href="/whitecat.png">
+  <title>Akaki will Become WhiteCat with this — osu! replay lab</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <div class="app-shell">
     <aside class="sidebar">
-      <a class="brand" href="#" aria-label="Orbit home">
-        <span class="brand-mark"><span></span></span>
-        <span class="brand-name">orbit<span class="brand-dot">.</span></span>
+      <a class="brand" href="#" aria-label="Akaki will Become WhiteCat with this">
+        <img class="brand-mark-image" src="/whitecat.png" alt="">
+        <span class="brand-name"><span>Akaki will Become</span><strong>WhiteCat with this</strong></span>
         <span class="brand-tag">REPLAY LAB</span>
       </a>
 
@@ -30,7 +30,7 @@
           <div><strong>On this PC</strong><small>Replays stay local</small></div>
           <span class="local-led"></span>
         </div>
-        <div class="side-foot"><span class="tiny-orbit">◌</span> Built for your next breakthrough</div>
+        <div class="side-foot"><span class="tiny-whitecat">◌</span> Aim better, one replay at a time</div>
       </div>
     </aside>
 
@@ -50,9 +50,10 @@
       </header>
 
       <div class="page-wrap">
-        <nav class="workspace-tabs" aria-label="Orbit views">
+        <nav class="workspace-tabs" aria-label="Replay analysis views">
           <button type="button" id="replayViewButton" aria-pressed="true" aria-controls="replayView">Replay lab</button>
           <button type="button" id="importViewButton" aria-pressed="false" aria-controls="importView">Import replays</button>
+          <button type="button" id="stabilityViewButton" aria-pressed="false" aria-controls="stabilityView">Aim stability</button>
           <button type="button" id="areaViewButton" aria-pressed="false" aria-controls="areaView">Tablet areas</button>
         </nav>
         <div id="replayView">
@@ -95,7 +96,7 @@
               <div class="replay-age-marks" id="replayAgeMarks" aria-hidden="true">
                 <span style="left:0%">Any date</span><span style="left:38%">1 day</span><span style="left:57%">7 days</span><span style="left:73%">30 days</span><span style="left:100%">1 year</span>
               </div>
-              <p id="replayAgeHint">Drag to choose how far back Orbit searches. Replays outside this range stay out of the list.</p>
+              <p id="replayAgeHint">Drag to choose how far back the app searches. Replays outside this range stay out of the list.</p>
               <button type="button" class="range-select-button" id="selectReplaysInRange" disabled>Select replays in this range</button>
             </section>
             <label class="replay-date-filter" for="replayPlayerFilter">
@@ -149,7 +150,7 @@
               <div class="analyze-prompt" id="analyzePrompt" role="status">
                 <div class="prompt-art"><div class="target-rings"><i></i><b></b><span></span></div><div class="target-dot"></div><div class="target-line"></div></div>
                 <strong>Choose a replay to get started</strong>
-                <span>Orbit follows cursor trajectory and landing around each target.</span>
+                <span>The replay lab follows cursor trajectory and landing around each target.</span>
               </div>
               <div class="analysis-results hidden" id="analysisResults">
                 <div class="metric-grid">
@@ -198,7 +199,7 @@
             <div>
               <div class="eyebrow"><span class="eyebrow-line"></span> CHOOSE YOUR OWN PLAYS</div>
               <h1 id="importViewTitle">Import <span>replays</span></h1>
-              <p class="subtitle">Pick the .osr files you want Orbit to inspect.</p>
+              <p class="subtitle">Pick the .osr files you want inspected.</p>
             </div>
           </section>
           <section class="panel import-panel" aria-labelledby="importPanelTitle">
@@ -207,7 +208,7 @@
               <button class="text-action" id="chooseImportFiles" type="button">＋ <span>Choose .osr files</span></button>
               <input id="importFileInput" class="import-file-input" type="file" accept=".osr,application/octet-stream" multiple aria-label="Choose osu! replay files">
             </div>
-            <p class="import-description">Select replay files saved on this computer. Orbit reads them in memory and looks up their beatmaps in your installed osu! folders.</p>
+            <p class="import-description">Select replay files saved on this computer. The app reads them locally and looks up their beatmaps in your installed osu! folders.</p>
             <label class="import-client-field" for="importClient"><span>REPLAY CLIENT</span><select id="importClient"><option value="imported" selected>Imported / unknown</option><option value="stable">osu!stable</option><option value="lazer">osu!lazer</option></select></label>
             <p class="import-client-help">Choose the client these files came from. Unknown keeps them in a separate comparison group.</p>
             <div class="import-actions" role="group" aria-label="Imported replay actions">
@@ -233,8 +234,8 @@
         <section id="areaView" class="hidden" aria-labelledby="areaViewTitle">
           <h1 id="areaViewTitle">Tablet <span>areas</span></h1>
           <div class="area-overview">
-            <article class="panel area-reading"><h2>Current area</h2><strong id="currentAreaReading">Enter your area</strong><div class="tablet-diagram" aria-hidden="true"><div id="currentAreaShape" class="tablet-shape hidden"></div></div><p>The dimensions you’ve set in Orbit.</p></article>
-            <article class="panel area-reading"><h2>Area saved with replay</h2><strong id="replayAreaReading">Select a replay</strong><div class="tablet-diagram" aria-hidden="true"><div id="replayAreaShape" class="tablet-shape hidden"></div></div><p>The dimensions entered in Orbit when this replay was inspected.</p></article>
+            <article class="panel area-reading"><h2>Current area</h2><strong id="currentAreaReading">Enter your area</strong><div class="tablet-diagram" aria-hidden="true"><div id="currentAreaShape" class="tablet-shape hidden"></div></div><p>The dimensions you’ve set in the app.</p></article>
+            <article class="panel area-reading"><h2>Area saved with replay</h2><strong id="replayAreaReading">Select a replay</strong><div class="tablet-diagram" aria-hidden="true"><div id="replayAreaShape" class="tablet-shape hidden"></div></div><p>The dimensions entered when this replay was inspected.</p></article>
             <article class="panel area-reading">
               <h2>Suggested area</h2>
               <strong id="suggestedAreaReading">More plays needed</strong>
@@ -249,7 +250,13 @@
           </div>
           <div id="areaEditorSlot"></div>
         </section>
-        <footer class="page-footer"><span>ORBIT <b>·</b> REPLAY LAB</span><span>Analysis runs locally on your PC</span></footer>
+        <section id="stabilityView" class="hidden" aria-labelledby="stabilityTitle">
+          <h1 id="stabilityTitle">Aim <span>stability</span></h1>
+          <p>Inspect plays in Replay lab, then compare how tightly your cursor stops cluster in this session.</p>
+          <p id="stabilityStatus" role="status"></p>
+          <div class="area-overview" id="stabilityResults" aria-live="polite"></div>
+        </section>
+        <footer class="page-footer"><span>AKAKI WILL BECOME WHITECAT <b>·</b> REPLAY LAB</span><span>Analysis runs locally on your PC</span></footer>
       </div>
     </main>
   </div>

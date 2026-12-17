@@ -788,6 +788,15 @@ function analyze(replay, beatmap) {
   const signedCrossTrackErrors = measuredEvents
     .map(event => event.aim.trajectory.signedCrossTrackScreenYDownRadii)
     .filter(Number.isFinite);
+  function middle(values) {
+    if (!values.length) return null;
+    const sorted = [...values].sort((a, b) => a - b);
+    return (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2;
+  }
+  function typicalSpread(values) {
+    const center = middle(values);
+    return middle(values.map(value => Math.abs(value - center)));
+  }
   const mean = values => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
   const aimCounts = {};
   for (const event of measuredEvents) aimCounts[event.aim.aimClass] = (aimCounts[event.aim.aimClass] || 0) + 1;
@@ -811,6 +820,8 @@ function analyze(replay, beatmap) {
       areaAimErrorRadii: mean(directionalDistances),
       meanAlongApproachAimErrorRadii: mean(directionalDistances),
       meanSignedCrossTrackScreenYDownRadii: mean(signedCrossTrackErrors),
+      aimSpreadAlong: typicalSpread(signedLandingErrors),
+      aimSpreadSide: typicalSpread(signedCrossTrackErrors),
       enteredTargets,
       trajectorySamples:measuredEvents.length,
       trajectoryCandidates:events.length,

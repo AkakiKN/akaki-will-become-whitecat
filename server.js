@@ -479,7 +479,7 @@ async function analyzeReplayBytes(replayBytes, body, replayPath, replayClient, s
   });
   return {
     ...(body.summaryOnly === true ? { summary: result.summary } : result),
-    replay: { name: path.basename(replayPath), playerName: replay.playerName || 'Unknown player', client, beatmapHash: replay.beatmapHash },
+    replay: { name: path.basename(replayPath), playerName: replay.playerName || 'Unknown player', client, beatmapHash: replay.beatmapHash, modKey: replayModKey(replay), mods: replay.modNames },
     beatmap: { path: found.file, client: found.client, title: beatmap.title, artist: beatmap.artist, difficulty: beatmap.difficultyName, mode: beatmap.modeName },
     history: { id: historyId, area: recordedArea, recorded: historyRecorded, duplicate: historyDuplicate, areaUpdated: historyAreaUpdated },
   };
@@ -807,7 +807,7 @@ function suggestAreaTrial(rows) {
     suggestedArea:{width, height},
     baseline,
     message:`Try ${width} × ${height} mm as an experiment.`,
-    reason:`${best.over ? 'Overshoot' : 'Undershoot'} was consistent across ${best.rows.length} plays using ${baseline.width} × ${baseline.height} mm on the same client. This trial applies a fixed 5% change to both dimensions and preserves the aspect ratio. New plays can change whether Orbit recommends the trial.`,
+    reason:`${best.over ? 'Overshoot' : 'Undershoot'} was consistent across ${best.rows.length} plays using ${baseline.width} × ${baseline.height} mm on the same client. This trial applies a fixed 5% change to both dimensions and preserves the aspect ratio. New plays can change whether this trial is useful.`,
     stats:[],
   };
 }
@@ -1006,7 +1006,7 @@ function allowedHost(req) {
 const server = http.createServer(async (req, res) => {
   if (!allowedHost(req)) return sendJson(res, 403, { error: 'Local requests only.' });
   if (DESKTOP_TOKEN && req.headers['x-orbit-desktop'] !== DESKTOP_TOKEN) {
-    return sendJson(res, 403, { error:'Open this page in the Orbit desktop app.' });
+    return sendJson(res, 403, { error:'Open this page in the Windows app.' });
   }
   const origin = req.headers.origin;
   if (origin) {
@@ -1041,7 +1041,7 @@ function listenOnAvailablePort(port, attemptsLeft = 20) {
       listenOnAvailablePort(port + 1, attemptsLeft - 1);
       return;
     }
-    const message = `Could not start Orbit’s local replay service: ${error.message}`;
+    const message = `Could not start the local replay service: ${error.message}`;
     process.parentPort?.postMessage({error:message});
     console.error(message);
     process.exitCode = 1;

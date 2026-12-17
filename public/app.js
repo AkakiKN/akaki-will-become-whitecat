@@ -28,6 +28,7 @@
   let manualImportSequence = 0;
   let checkedRecommendation = null;
   const sessionInspectedIds = new Set();
+  const stabilityPlays = new Map();
   let sessionRecommendation = null;
   let sessionRecommendationRequest = 0;
   let inspectedArea = null;
@@ -224,7 +225,7 @@
     } catch (error) {
       setConnection('offline', 'Start the local app to scan replays');
       el.libraryDescription.textContent = 'Waiting for the local app server';
-      renderEmpty('Local server is not running', 'Start Orbit with the Windows launcher, then rescan.');
+      renderEmpty('Local server is not running', 'Start the Windows app, then rescan.');
       return false;
     }
   }
@@ -289,7 +290,7 @@
       if (pending.size || scanning || failed) {
         el.libraryDescription.textContent = pending.size ? `Loading ${[...pending].map(clientName).join(' and ')}…` :
           failed ? 'A replay folder took too long to respond. Retrying…' : 'Looking up replay and map names…';
-        if (!state.replays.length) renderEmpty('Scanning local replays', 'The list will update as Orbit finds them.');
+        if (!state.replays.length) renderEmpty('Scanning local replays', 'The list will update as the app finds them.');
       }
     }
     if (clients.some(name => replaySnapshots.has(snapshotKey(name)))) showAvailable();
@@ -490,6 +491,13 @@
         if (response.history?.id) {
           sessionRecommendationRequest++;
           sessionInspectedIds.add(response.history.id);
+          stabilityPlays.set(response.history.id, {
+            summary:response.summary,
+            replay:response.replay,
+            area:response.history.area,
+            title:response.beatmap?.title || replay.title || replay.name,
+          });
+          if (!$('stabilityView').classList.contains('hidden')) renderStability();
           sessionRecommendation = null;
         }
         return response;
@@ -585,9 +593,18 @@
         setReplayProgress(replay.path, 'Inspecting…', null);
         try {
           const result = await inspectReplay(replay, area, {summaryOnly:true});
+          if (!Object.hasOwn(result.summary ?? {}, 'aimSpreadAlong')) {
+            throw Object.assign(new Error('This replay service is running an older analyzer. Your replays are still checked. Retry once the updated preview is running.'), {
+              code:'STABILITY_ANALYZER_OUTDATED',
+            });
+          }
           if (result.history?.id) ids.push(result.history.id);
           setReplayProgress(replay.path, 'Inspected · click to view', 1);
         } catch (error) {
+          if (error.code === 'STABILITY_ANALYZER_OUTDATED') {
+            setReplayProgress(replay.path, 'Waiting for updated analyzer', 0);
+            throw error;
+          }
           if (error.code === 'MAP_SCAN_PENDING') {
             waiting.push(replay);
             setReplayProgress(replay.path, 'Waiting for map scan…', null);
@@ -619,7 +636,7 @@
       await loadHistory();
       $('suggestionPanel').scrollIntoView({block:'nearest'});
     } catch (error) {
-      message = error instanceof TypeError ? 'Orbit disconnected. Your selection is still checked. Try comparing again when it reconnects.' : error.message;
+      message = error instanceof TypeError ? 'The local app disconnected. Your selection is still checked. Try comparing again when it reconnects.' : error.message;
       if (error instanceof TypeError) scheduleReconnect();
     } finally {
       comparing = false;
@@ -911,7 +928,7 @@
         onWait:seconds => {
           setReplayProgress(replay.path, `Waiting for map scan · ${seconds}s`, null);
           heading.textContent = 'Searching installed beatmaps…';
-          prompt.textContent = `${seconds}s elapsed. Analysis starts when Orbit finds the exact map version.`;
+          prompt.textContent = `${seconds}s elapsed. Analysis starts when the app finds the exact map version.`;
         },
       });
       setReplayProgress(replay.path, 'Inspected', 1);
@@ -939,7 +956,7 @@
       el.confidenceTag.textContent = 'Needs attention'; el.confidenceTag.className = 'confidence-tag warn';
       el.confidenceTag.insertAdjacentHTML('afterbegin', '<i></i>');
       el.analyzePrompt.querySelector('strong').textContent = 'Replay analysis did not finish';
-      const message = error instanceof TypeError ? 'Orbit lost its connection. Select the replay again when the server reconnects.' : error.message;
+      const message = error instanceof TypeError ? 'The local app lost its connection. Select the replay again when the server reconnects.' : error.message;
       prompt.textContent = message;
       if (error instanceof TypeError) scheduleReconnect();
     }
@@ -1265,7 +1282,7 @@
       const area = record.area || {};
       const areaValue = area.width && area.height ? `${area.width} × ${area.height} mm` : '';
       const areaName = area.name || record.areaName;
-      const areaLabel = areaValue ? (areaName ? `Orbit area: ${areaName} (${areaValue})` : `Orbit area: ${areaValue}`) : 'No Orbit area entered';
+      const areaLabel = areaValue ? (areaName ? `Area: ${areaName} (${areaValue})` : `Area: ${areaValue}`) : 'No area entered';
       const when = fmtDate(record.createdAt || record.date || record.timestamp);
       const trajectoryCandidates = metricNumber(record.trajectoryCandidates ?? record.summary?.trajectoryCandidates);
       const trajectorySamples = metricNumber(record.trajectorySamples ?? record.summary?.trajectorySamples);
@@ -1466,9 +1483,78 @@
   const areaEditor = $('tabletAreaEditor');
   const areaEditorHome = document.createComment('Tablet area editor position');
   areaEditor.before(areaEditorHome);
+  function renderStability() {
+    const results = $('stabilityResults');
+    results.replaceChildren();
+    const groups = new Map();
+    let tooFewStops = 0;
+    let missingMetrics = 0;
+    let included = 0;
+    for (const [id, {summary, replay, area, title}] of stabilityPlays) {
+      if (!Number.isFinite(summary?.trajectorySamples) || summary.trajectorySamples < 5) {
+        tooFewStops++;
+        continue;
+      }
+      if (!Number.isFinite(summary.aimSpreadAlong) || !Number.isFinite(summary.aimSpreadSide)) {
+        missingMetrics++;
+        continue;
+      }
+      const player = replay?.playerName?.trim() || 'Unknown player';
+      const unknownPlayer = player.toLowerCase() === 'unknown player';
+      const dimensions = areaText(area, 'Area not recorded');
+      const key = JSON.stringify([unknownPlayer ? id : player.toLowerCase(), replay?.client, dimensions, replay?.modKey]);
+      if (!groups.has(key)) {
+        groups.set(key, {player, client:replay?.client, dimensions, mods:replay?.mods, title:unknownPlayer ? title : '', summaries:[]});
+      }
+      groups.get(key).summaries.push(summary);
+      included++;
+    }
+    const median = values => {
+      const sorted = [...values].sort((a, b) => a - b);
+      return (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2;
+    };
+    const append = (parent, tag, content) => {
+      const element = document.createElement(tag);
+      element.textContent = content;
+      parent.append(element);
+    };
+    const status = [];
+    if (stabilityPlays.size) status.push(`${included} of ${stabilityPlays.size} inspected plays shown.`);
+    else status.push('Inspect a replay in Replay lab to start.');
+    if (tooFewStops) status.push(`${tooFewStops} had fewer than five measurable cursor stops.`);
+    if (missingMetrics) status.push(`${missingMetrics} did not return stability data. Reinspect them in the updated preview.`);
+    $('stabilityStatus').textContent = status.join(' ');
+    for (const {player, client, dimensions, mods, title, summaries} of groups.values()) {
+      const card = document.createElement('article');
+      card.className = 'panel area-reading';
+      results.append(card);
+      append(card, 'h2', [player, title, client ? clientName(client) : 'Unknown client', dimensions, mods?.join(' + ') || 'No Mod'].filter(Boolean).join(' · '));
+      const along = median(summaries.map(summary => summary.aimSpreadAlong));
+      const side = median(summaries.map(summary => summary.aimSpreadSide));
+      const bias = median(summaries.map(summary => summary.medianSignedLandingErrorRadii));
+      const stops = summaries.reduce((total, summary) => total + summary.trajectorySamples, 0);
+      const targets = summaries.reduce((total, summary) => total + summary.trajectoryCandidates, 0);
+      append(card, 'strong', `${along.toFixed(2)} along · ${side.toFixed(2)} sideways`);
+      append(card, 'p', `Typical spread in circle radii from your usual stop, across ${summaries.length} ${summaries.length === 1 ? 'play' : 'plays'} and ${stops} measured stops. Lower means tighter aim.`);
+      if (targets > 0) append(card, 'p', `Measured ${stops} of ${targets} target circles (${Math.round(100 * stops / targets)}%).`);
+      if (Number.isFinite(bias) && Math.abs(bias) >= 0.005) {
+        append(card, 'p', `Your typical stop was ${Math.abs(bias).toFixed(2)} circle radii ${bias < 0 ? 'short of' : 'past'} the center.`);
+      }
+      const limited = summaries.length < 3 || summaries.some(summary =>
+        summary.trajectorySamples < 20 || summary.trajectoryCoverage < 0.4);
+      if (limited) append(card, 'p', 'Early read. A small sample or low coverage can miss parts of your aim pattern.');
+      append(card, 'p', side > along
+        ? 'Sideways variation is larger. Try a slower map with wide jumps and focus on moving directly toward each circle before changing direction.'
+        : 'Variation along the approach is at least as large as sideways variation. Try a slower jump map with alternating short and long jumps. Focus on stopping at each center before moving on.');
+      append(card, 'p', 'Repeat the same maps with the same setup and compare your spread after practice.');
+    }
+  }
   function showWorkspaceView(view) {
     $('replayView').classList.toggle('hidden', view !== 'replays');
     $('importView').classList.toggle('hidden', view !== 'imports');
+    $('stabilityView').classList.toggle('hidden', view !== 'stability');
+    $('stabilityViewButton').setAttribute('aria-pressed', String(view === 'stability'));
+    if (view === 'stability') renderStability();
     $('areaView').classList.toggle('hidden', view !== 'areas');
     $('replayViewButton').setAttribute('aria-pressed', String(view === 'replays'));
     $('importViewButton').setAttribute('aria-pressed', String(view === 'imports'));
@@ -1487,6 +1573,7 @@
   }
   $('replayViewButton').addEventListener('click', () => showWorkspaceView('replays'));
   $('importViewButton').addEventListener('click', () => showWorkspaceView('imports'));
+  $('stabilityViewButton').addEventListener('click', () => showWorkspaceView('stability'));
   $('areaViewButton').addEventListener('click', () => showWorkspaceView('areas'));
   $('suggestFromHistory').addEventListener('click', async () => {
     const button = $('suggestFromHistory');
@@ -1497,7 +1584,7 @@
       await refreshSessionRecommendation();
       status.textContent = `Calculated from ${sessionRecommendation.plays} plays inspected in this session.`;
     } catch (error) {
-      status.textContent = error.message || 'Could not calculate the suggestion. Try again when Orbit reconnects.';
+      status.textContent = error.message || 'Could not calculate the suggestion. Try again when the app reconnects.';
     } finally { button.disabled = false; }
   });
   $('areasNav').addEventListener('click', () => showWorkspaceView('areas'));
