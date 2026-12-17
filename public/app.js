@@ -533,6 +533,7 @@
         }
         if (check.checked) checkedReplays.set(replay.path, replay);
         else checkedReplays.delete(replay.path);
+        $('viewAreaRecommendation').classList.add('hidden');
         checkedRecommendation = null;
         renderRecommendation();
         updateBatchControls();
@@ -658,7 +659,10 @@
       const checkbox = replayCheckboxes.get(replay.path);
       if (checkbox) checkbox.checked = true;
     }
-    if (selected.length) checkedRecommendation = null;
+    if (selected.length) {
+      checkedRecommendation = null;
+      $('viewAreaRecommendation').classList.add('hidden');
+    }
     renderRecommendation();
     const remaining = matches.length - selected.length;
     const limit = remaining ? ` ${remaining.toLocaleString()} more matched. The comparison limit is ${maxCheckedReplays.toLocaleString()}.` : '';
@@ -677,9 +681,11 @@
     persistSessionInspectedIds();
     sessionRecommendationRequest++;
     sessionRecommendation = null;
+    $('viewAreaRecommendation').classList.add('hidden');
     renderRecommendation();
     const ids = [];
     const failures = [];
+    let skippedUnindexed = 0;
     comparing = true;
     checkedRecommendation = null;
     const progress = $('replayBatchProgress');
@@ -693,7 +699,15 @@
       let waiting = [];
       let completed = 0;
       async function inspectOne(replay, retry = true) {
-        updateBatchControls(`${completed} of ${plays.length} processed · ${replay.title || replay.name}`);
+        const replayLabel = `${clientName(replay.client)} · ${replay.title || replay.name}`;
+        if (replay.client === 'osu!stable' && replay.opaqueName) {
+          skippedUnindexed++;
+          setReplayProgress(replay.path, 'Skipped · map is not indexed', 0);
+          progress.value = ++completed;
+          updateBatchControls(`${completed} of ${plays.length} processed · skipped ${skippedUnindexed} unindexed stable maps`);
+          return;
+        }
+        updateBatchControls(`${completed} of ${plays.length} processed · ${replayLabel}`);
         setReplayProgress(replay.path, 'Inspecting…', null);
         try {
           const result = await inspectReplay(replay, area, {summaryOnly:true,recordSession:false});
@@ -721,7 +735,7 @@
             setReplayProgress(replay.path, 'Waiting for map scan…', null);
             return;
           }
-          failures.push(`${replay.title || replay.name}: ${error.message}`);
+          failures.push(`${replayLabel}: ${error.message}`);
           setReplayProgress(replay.path, error.message, 0);
         }
         progress.value = ++completed;
@@ -740,7 +754,9 @@
       const result = await api('/api/compare', {method:'POST', body:JSON.stringify({ids})});
       checkedRecommendation = result;
       sessionRecommendation = result;
+      $('viewAreaRecommendation').classList.toggle('hidden', ids.length === 0);
       message = `${result.plays.toLocaleString()} unique plays analyzed.`;
+      if (skippedUnindexed) message += ` Skipped ${skippedUnindexed.toLocaleString()} osu!stable replays whose maps are not indexed; install/update those maps and rescan to include them.`;
       if (failures.length) message += ` Couldn’t analyze ${failures.length}. ${failures[0]}`;
       if (waiting.length) message += ` ${waiting.length} need another inspection after beatmap lookup finishes.`;
       renderRecommendation();
@@ -1536,9 +1552,11 @@
   $('importPlayerSelect').addEventListener('change', renderImportRecommendation);
   $('deleteImportProfile').addEventListener('click', deleteImportProfile);
   $('compareReplays').addEventListener('click', compareCheckedReplays);
+  $('viewAreaRecommendation').addEventListener('click', () => showWorkspaceView('areas'));
   $('selectReplaysInRange').addEventListener('click', checkReplaysInRange);
   $('clearCheckedReplays').addEventListener('click', () => {
     checkedReplays.clear();
+    $('viewAreaRecommendation').classList.add('hidden');
     checkedRecommendation = null;
     for (const checkbox of replayCheckboxes.values()) checkbox.checked = false;
     renderRecommendation();
