@@ -1,4 +1,4 @@
-# Akaki will Become WhiteCat with this
+# WhiteCat Aim Lab
 
 A Windows desktop app for inspecting osu!stable and osu!lazer replays locally. Replay and beatmap files stay on your PC.
 
@@ -34,3 +34,10 @@ The installer is written under `rust-app/target/release/bundle/nsis/`. This sour
 Aim analysis uses cursor trajectory around each circle's beatmap time. It estimates the landing/stop along the approach direction and separates that from sideways miss distance. Area suggestions estimate the resize percentage from the cursor's travel and stop distance, and should be treated as experiments rather than guarantees.
 
 The local service binds only to `127.0.0.1:43171`. Replay data is read on this PC and is not uploaded.
+
+## Credits
+
+- ChatGPT tha goat
+- Created by [AkakiKN](https://osu.ppy.sh/users/12875343)
+- Discord: AkakiKN7
+- Vibecoded live on Twitch at [AkakiKN](https://www.twitch.tv/akakikn)

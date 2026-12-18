@@ -38,9 +38,23 @@ async fn choose_folder(client: String, current: String) -> Option<String> {
         .map(|folder| folder.path().to_string_lossy().into_owned())
 }
 
+#[tauri::command]
+fn open_credit_link(link: &str) -> Result<(), String> {
+    let url = match link {
+        "osu" => "https://osu.ppy.sh/users/12875343",
+        "twitch" => "https://www.twitch.tv/akakikn",
+        _ => return Err("Unknown credits link".to_owned()),
+    };
+    std::process::Command::new("explorer.exe")
+        .arg(url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![choose_folder])
+        .invoke_handler(tauri::generate_handler![choose_folder, open_credit_link])
         .setup(|app| {
             if let Ok(helper) = app.path().resolve("resources/osu-map-style.exe", tauri::path::BaseDirectory::Resource) {
                 std::env::set_var("OSU_MAP_STYLE_HELPER", helper);
@@ -80,7 +94,7 @@ fn main() {
                 Ok(Ok(())) => {}
                 Ok(Err(message)) => {
                     rfd::MessageDialog::new()
-                        .set_title("Akaki will Become WhiteCat with this")
+                        .set_title("WhiteCat Aim Lab")
                         .set_description(&message)
                         .set_level(rfd::MessageLevel::Error)
                         .show();
@@ -89,7 +103,7 @@ fn main() {
                 }
                 Err(error) => {
                     rfd::MessageDialog::new()
-                        .set_title("Akaki will Become WhiteCat with this")
+                        .set_title("WhiteCat Aim Lab")
                         .set_description(format!("Rust replay service did not start: {error}"))
                         .set_level(rfd::MessageLevel::Error)
                         .show();
@@ -110,7 +124,7 @@ fn main() {
             }
             if !service_ready {
                 rfd::MessageDialog::new()
-                    .set_title("Akaki will Become WhiteCat with this")
+                    .set_title("WhiteCat Aim Lab")
                     .set_description("The local service bound to 127.0.0.1:43171 but did not accept a connection. The app will close.")
                     .set_level(rfd::MessageLevel::Error)
                     .show();
@@ -122,13 +136,13 @@ fn main() {
                 "main",
                 WebviewUrl::App("index.html".into()),
             )
-            .title("Akaki will Become WhiteCat with this")
+            .title("WhiteCat Aim Lab")
             .inner_size(1400.0, 900.0)
             .min_inner_size(720.0, 540.0)
             .build()?;
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("error while running Akaki will Become WhiteCat with this");
+        .expect("error while running WhiteCat Aim Lab");
 }
 

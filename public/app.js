@@ -2493,6 +2493,17 @@
   $('stabilityNav').addEventListener('click', () => showWorkspaceView('stability'));
   $('areasNav').addEventListener('click', () => showWorkspaceView('areas'));
   $('settingsNav').addEventListener('click', () => showWorkspaceView('settings'));
+  for (const link of document.querySelectorAll('[data-credit-link]')) {
+    link.addEventListener('click', async event => {
+      if (!window.__TAURI__?.core?.invoke) return;
+      event.preventDefault();
+      try {
+        await window.__TAURI__.core.invoke('open_credit_link', {link: link.dataset.creditLink});
+      } catch {
+        showToast('Could not open your browser.', true);
+      }
+    });
+  }
   function updateMapStyleSetting() {
     $('mapStyleToggle').setAttribute('aria-pressed', String(mapStyleEnabled));
     $('mapStyleToggle').textContent = mapStyleEnabled ? 'Disable' : 'Enable';
