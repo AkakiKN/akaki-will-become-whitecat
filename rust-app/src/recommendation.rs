@@ -208,9 +208,6 @@ pub fn make_recommendation_with_settings(history: &[Value], settings: Recommenda
         return json!({"status":"insufficient-evidence","message":message,"evidence":evidence,"stats":[]});
     };
     let area = &rows[0]["area"];
-    let (Some(width), Some(height)) = (area["width"].as_f64(), area["height"].as_f64()) else {
-        return json!({"status":"insufficient-evidence","message":"Area dimensions are missing.","evidence":evidence,"stats":[]});
-    };
     let raw_adjustment = if settings.use_measured_resize {
         let Some(measured_factor) = median(rows.iter().map(|r| num(r, "medianAreaScaleFactor")).collect()) else {
             return json!({"status":"insufficient-evidence","message":"Reinspect these plays to measure how far the cursor traveled before each stop.","evidence":evidence,"stats":[]});
@@ -224,6 +221,23 @@ pub fn make_recommendation_with_settings(history: &[Value], settings: Recommenda
     // makes the per-play scale estimate unusually large.
     let adjustment_percent = if settings.use_measured_resize { raw_adjustment.clamp(-20.0, 20.0) } else { raw_adjustment };
     let factor = if adjustment_percent.abs() < 0.5 { 1.0 } else { 1.0 + adjustment_percent / 100.0 };
+    if let Some(sensitivity) = area["sensitivity"].as_f64().filter(|_| area["device"] == "mouse") {
+        let suggested = sensitivity / factor;
+        if !suggested.is_finite() || suggested <= 0.0 {
+            return json!({"status":"insufficient-evidence","message":"The suggested sensitivity is out of range.","evidence":evidence,"stats":[]});
+        }
+        let (status, message) = if factor == 1.0 {
+            ("balanced", "Your current sensitivity looks close to balanced.".to_owned())
+        } else {
+            ("trial", format!("Try {suggested:.5}? osu! sensitivity."))
+        };
+        let direction = if over { "overaim" } else { "under-aim" };
+        let reason = format!("Measured {direction} across {} plays and {stops} directional stops.", rows.len());
+        return json!({"status":status,"suggestedSensitivity":suggested,"baseline":area,"message":message,"reason":reason,"evidence":evidence,"stats":[]});
+    }
+    let (Some(width), Some(height)) = (area["width"].as_f64(), area["height"].as_f64()) else {
+        return json!({"status":"insufficient-evidence","message":"Area dimensions are missing.","evidence":evidence,"stats":[]});
+    };
     let w = (width * factor * 100.0).round() / 100.0;
     let h = (height * factor * 100.0).round() / 100.0;
     let direction = if over { "overaim" } else { "under-aim" };
@@ -279,6 +293,18 @@ mod tests {
         rows[0]["undershoots"] = json!(10);
         rows[1]["undershoots"] = json!(10);
         assert_eq!(make_recommendation_with_settings(&rows, settings)["status"], "insufficient-evidence");
+    }
+
+    #[test]
+    fn mouse_sensitivity_inverts_the_area_scale() {
+        let mut rows = overaim_plays(3);
+        for row in &mut rows {
+            row["area"] = json!({"device":"mouse","sensitivity":1.25});
+            row["areaKey"] = json!("mouse:1.25");
+        }
+        let result = make_recommendation(&rows);
+        assert_eq!(result["status"], "trial");
+        assert!((result["suggestedSensitivity"].as_f64().unwrap() - 1.25 / 1.04).abs() < 1e-10);
     }
 
     #[test]

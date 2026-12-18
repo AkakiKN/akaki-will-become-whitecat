@@ -13,7 +13,8 @@ pub async fn history(State(state): State<Arc<AppState>>) -> Json<Value> {
     let rows = state.settings.read().await.history.clone();
     let local: Vec<Value> = rows.into_iter().filter(|row| !is_import(row)).collect();
     let records: Vec<Value> = local.iter().rev().take(100).cloned().collect();
-    let recommendation = make_recommendation(&local);
+    let tablet: Vec<Value> = local.into_iter().filter(|row| row["area"]["device"] != "mouse").collect();
+    let recommendation = make_recommendation(&tablet);
     Json(json!({"records":records,"recommendation":recommendation}))
 }
 
@@ -24,7 +25,7 @@ pub async fn recent_session(State(state): State<Arc<AppState>>) -> Json<Value> {
     let cutoff = Utc::now() - chrono::Duration::minutes(30);
     let mut inspected: Vec<(DateTime<Utc>, String)> = rows
         .into_iter()
-        .filter(|row| !is_import(row))
+        .filter(|row| !is_import(row) && row["area"]["device"] != "mouse")
         .filter_map(|row| {
             let id = row["id"].as_str()?.to_owned();
             let time = DateTime::parse_from_rfc3339(row["createdAt"].as_str()?)
@@ -71,7 +72,7 @@ pub async fn compare(
     let rows = state.settings.read().await.history.clone();
     let selected: Vec<Value> = rows
         .into_iter()
-        .filter(|row| !is_import(row) && row["id"].as_str().is_some_and(|id| wanted.contains(id)))
+        .filter(|row| !is_import(row) && (row["area"]["device"] == "mouse") == (body["device"] == "mouse") && row["id"].as_str().is_some_and(|id| wanted.contains(id)))
         .collect();
     let plays = selected.len();
     let with_area = selected.iter().filter(|row| !row["area"].is_null()).count();

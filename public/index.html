@@ -19,7 +19,8 @@
 
       <div class="side-label">WORKSPACE</div>
       <nav class="side-nav" aria-label="Main navigation">
-        <button class="nav-item active" id="replayNav" type="button" aria-current="page"><span class="nav-icon">◉</span>Replay lab<span class="nav-pip"></span></button>
+        <button class="nav-item active" id="replayNav" type="button" aria-current="page"><span class="nav-icon">◉</span>Replay Lab Tablet<span class="nav-pip"></span></button>
+        <button class="nav-item" id="mouseNav" type="button"><span class="nav-icon">◉</span>Replay Lab Mouse<span class="nav-pip"></span></button>
         <button class="nav-item" id="importNav" type="button"><span class="nav-icon">⇧</span>Import replays</button>
         <button class="nav-item" id="stabilityNav" type="button"><span class="nav-icon">⌁</span>Aim stability</button>
         <button class="nav-item" id="areasNav" type="button"><span class="nav-icon">⌗</span>Tablet areas</button>
@@ -38,7 +39,7 @@
 
     <main class="main-content">
       <header class="topbar">
-          <div class="breadcrumbs"><span>Workspace</span><i>/</i><b id="activePageName">Replay lab</b></div>
+          <div class="breadcrumbs"><span>Workspace</span><i>/</i><b id="activePageName">Replay Lab Tablet</b></div>
         <div class="top-actions">
           <span class="connection" id="connection"><i></i><span>Connecting to local app</span></span>
           <button class="icon-button" id="refreshButton" title="Refresh replay library" aria-label="Refresh replay library">⟳</button>
@@ -51,7 +52,7 @@
         <section class="page-heading">
           <div>
             <div class="eyebrow"><span class="eyebrow-line"></span> YOUR PERSONAL AIM WORKSHOP</div>
-            <h1>Replay <span>lab</span></h1>
+            <h1>Replay Lab <span id="replayDevice">Tablet</span></h1>
             <p class="subtitle">Find the little patterns hiding inside your plays.</p>
           </div>
           <div class="client-select client-checks" role="group" aria-label="Show replays from">
@@ -120,6 +121,12 @@
           </section>
 
           <div class="right-column">
+            <section class="panel setup-panel hidden" id="mouseSensitivityEditor">
+              <div class="panel-heading"><div><div class="section-kicker">YOUR CURRENT SETUP</div><h2>Mouse sensitivity</h2></div></div>
+              <div class="area-inputs">
+                <label class="field"><span>OSU! SENSITIVITY</span><input id="mouseSensitivity" type="number" step="any" value="1"></label>
+              </div>
+            </section>
             <section class="panel setup-panel" id="tabletAreaEditor">
               <div class="setup-top">
                 <div><div class="section-kicker">YOUR CURRENT SETUP</div><h2>Tablet area</h2></div>
@@ -184,14 +191,14 @@
                 </div>
                 <div class="insight-callout" id="insightCallout"><span class="insight-spark">✦</span><div><strong>Reading your results</strong><span id="insightText">Trajectory classification uses cursor movement and where it stops. Keypress timing only helps match replay events to notes.</span></div></div>
               </div>
-              <div class="analysis-footer"><span class="info-mark">i</span><span>Area suggestions need repeated, comparable plays. One replay can’t tell us which area will feel best.</span></div>
+              <div class="analysis-footer"><span class="info-mark">i</span><span id="setupAnalysisNote">Area suggestions need repeated, comparable plays. One replay can’t tell us which area will feel best.</span></div>
             </section>
 
             <section class="panel suggestion-panel" id="suggestionPanel">
-              <div class="suggestion-icon">✦</div><div class="suggestion-copy"><span class="section-kicker">AREA EXPERIMENT</span><strong id="suggestionTitle">Your next area test is taking shape</strong><span id="suggestionText">Analyze a few plays with this area, then compare against another setup.</span></div><span class="suggestion-arrow">↗</span>
+              <div class="suggestion-icon">✦</div><div class="suggestion-copy"><span class="section-kicker" id="setupExperimentLabel">AREA EXPERIMENT</span><strong id="suggestionTitle">Your next area test is taking shape</strong><span id="suggestionText">Analyze a few plays with this area, then compare against another setup.</span></div><span class="suggestion-arrow">↗</span>
             </section>
             <section class="panel history-panel">
-              <div class="history-heading"><div><div class="section-kicker">RECENT SESSIONS</div><h2>Area notebook</h2></div><span id="historyCount" class="count-pill">0</span></div>
+              <div class="history-heading"><div><div class="section-kicker">RECENT SESSIONS</div><h2 id="setupNotebookTitle">Area notebook</h2></div><span id="historyCount" class="count-pill">0</span></div>
               <div class="history-list" id="historyList"><div class="history-empty">Your analyzed plays and area notes will collect here.</div></div>
             </section>
           </div>

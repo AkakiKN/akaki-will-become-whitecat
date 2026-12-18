@@ -64,7 +64,16 @@ async fn run_analysis(
             "Replay exceeds the 64 MiB limit.",
         ));
     }
-    if !area_ok(&area) {
+    let mouse = area["device"] == "mouse";
+    let area_key = if mouse {
+        let Some(sensitivity) = area["sensitivity"].as_f64().filter(|value| value.is_finite() && *value > 0.0) else {
+            return Err(error(StatusCode::BAD_REQUEST, "Enter a positive osu! sensitivity."));
+        };
+        format!("mouse:{sensitivity}")
+    } else {
+        format!("{}x{}", area["width"], area["height"])
+    };
+    if !mouse && !area_ok(&area) {
         return Err(error(
             StatusCode::BAD_REQUEST,
             "Choose a valid tablet area first.",
@@ -152,13 +161,14 @@ async fn run_analysis(
                 row["replayFileHash"].as_str() == Some(file_hash.as_str())
                     && row["origin"].as_str() == Some(if import { "import" } else { "local" })
                     && row["client"].as_str() == Some(client.as_str())
+                    && (row["area"]["device"] == "mouse") == mouse
             })
             .and_then(|row| row["id"].as_str())
             .map(str::to_owned)
     };
     let duplicate = duplicate_id.is_some();
     let id = duplicate_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let record = json!({"id":id,"origin":if import{"import"}else{"local"},"createdAt":chrono::Utc::now().to_rfc3339(),"client":client,"playerName":if replay.player_name.is_empty(){"Unknown player"}else{&replay.player_name},"replayName":name,"mapHash":replay.beatmap_hash,"title":beatmap.title,"artist":beatmap.artist,"difficulty":beatmap.difficulty_name,"mode":replay.mode,"modMask":replay.mods,"modKey":format!("legacy:{}",replay.mods),"area":area,"areaKey":format!("{}x{}",area["width"],area["height"]),"trajectorySamples":analysis.summary.trajectory_samples,"trajectoryCandidates":analysis.summary.trajectory_candidates,"trajectoryCoverage":analysis.summary.trajectory_coverage,"overshoots":analysis.summary.overshoots,"undershoots":analysis.summary.undershoots,"lateralMisses":analysis.summary.lateral_misses,"areaAimErrorRadii":analysis.summary.area_aim_error_radii,"medianSignedLandingErrorRadii":analysis.summary.median_signed_landing_error_radii,"medianAreaScaleFactor":analysis.summary.median_area_scale_factor,"meanSignedCrossTrackScreenYDownRadii":analysis.summary.mean_signed_cross_track_screen_y_down_radii,"analyzerRevision":8,"replayFileHash":file_hash});
+    let record = json!({"id":id,"origin":if import{"import"}else{"local"},"createdAt":chrono::Utc::now().to_rfc3339(),"client":client,"playerName":if replay.player_name.is_empty(){"Unknown player"}else{&replay.player_name},"replayName":name,"mapHash":replay.beatmap_hash,"title":beatmap.title,"artist":beatmap.artist,"difficulty":beatmap.difficulty_name,"mode":replay.mode,"modMask":replay.mods,"modKey":format!("legacy:{}",replay.mods),"area":area,"areaKey":area_key,"trajectorySamples":analysis.summary.trajectory_samples,"trajectoryCandidates":analysis.summary.trajectory_candidates,"trajectoryCoverage":analysis.summary.trajectory_coverage,"overshoots":analysis.summary.overshoots,"undershoots":analysis.summary.undershoots,"lateralMisses":analysis.summary.lateral_misses,"areaAimErrorRadii":analysis.summary.area_aim_error_radii,"medianSignedLandingErrorRadii":analysis.summary.median_signed_landing_error_radii,"medianAreaScaleFactor":analysis.summary.median_area_scale_factor,"meanSignedCrossTrackScreenYDownRadii":analysis.summary.mean_signed_cross_track_screen_y_down_radii,"analyzerRevision":8,"replayFileHash":file_hash});
     let mut area_updated = false;
     if !view_only && !tap_only {
         let mut cfg = state.settings.write().await;

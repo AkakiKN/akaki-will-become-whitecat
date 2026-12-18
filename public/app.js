@@ -33,16 +33,22 @@
   let checkedRecommendation = null;
   const sessionInspectionStorageKey = 'whitecat-replay-lab-current-session-v2';
   const comparisonSettingsStorageKey = 'whitecat-area-check-settings-v1';
-  const sessionInspectedIds = new Set();
+  let mouseLab = false;
+  const tabletSessionIds = new Set();
+  const mouseSessionIds = new Set();
+  const sessionIds = () => mouseLab ? mouseSessionIds : tabletSessionIds;
   let recoverRecentSession = false;
   try {
     const savedValue = localStorage.getItem(sessionInspectionStorageKey);
     recoverRecentSession = savedValue === null;
     const savedSession = JSON.parse(savedValue || '[]');
-    if (Array.isArray(savedSession)) for (const id of savedSession) if (typeof id === 'string') sessionInspectedIds.add(id);
+    if (Array.isArray(savedSession)) for (const id of savedSession) if (typeof id === 'string') tabletSessionIds.add(id);
+    const savedMouseSession = JSON.parse(localStorage.getItem(sessionInspectionStorageKey + '-mouse') || '[]');
+    if (Array.isArray(savedMouseSession)) for (const id of savedMouseSession) if (typeof id === 'string') mouseSessionIds.add(id);
   } catch { recoverRecentSession = true; }
   function persistSessionInspectedIds() {
-    try { localStorage.setItem(sessionInspectionStorageKey, JSON.stringify([...sessionInspectedIds])); }
+    try { localStorage.setItem(sessionInspectionStorageKey, JSON.stringify([...tabletSessionIds]));
+      localStorage.setItem(sessionInspectionStorageKey + '-mouse', JSON.stringify([...mouseSessionIds])); }
     catch { /* A session still works in memory if storage is unavailable. */ }
     recoverRecentSession = false;
   }
@@ -118,7 +124,7 @@
     values.useMeasuredResize = $('useMeasuredResize').checked;
     try { localStorage.setItem(comparisonSettingsStorageKey, JSON.stringify(values)); } catch { /* Keep settings in memory. */ }
     updateComparisonSettingsStatus('Using these checks');
-    if (!comparing && sessionInspectedIds.size) {
+    if (!comparing && sessionIds().size) {
       sessionRecommendation = null;
       renderRecommendation();
       $('areaSuggestionStatus').textContent = 'Recalculating this session with the updated checks…';
@@ -232,7 +238,7 @@
     return area?.width > 0 && area?.height > 0 ? `${area.width} × ${area.height} mm` : fallback;
   }
   function renderAreaOverview() {
-    const rec = sessionRecommendation?.recommendation;
+    const rec = mouseLab ? null : sessionRecommendation?.recommendation;
     const currentArea = getCurrentArea();
     const baseline = rec?.baseline || currentArea;
     $('currentAreaReading').textContent = areaText(currentArea, 'Enter your area');
@@ -591,6 +597,19 @@
     showReplayProgress(path);
   }
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const mouseSensitivity = $('mouseSensitivity');
+  const mouseSensitivityKey = 'whitecat-mouse-replay-sensitivity';
+  try { mouseSensitivity.value = localStorage.getItem(mouseSensitivityKey) ?? '1'; } catch {}
+  mouseSensitivity.addEventListener('input', () => {
+    try { localStorage.setItem(mouseSensitivityKey, mouseSensitivity.value); } catch {}
+    updateBatchControls();
+  });
+  const replaySetupName = () => mouseLab ? 'sensitivity' : 'area';
+  function replaySetup() {
+    if (!mouseLab) return inspectionArea();
+    const sensitivity = mouseSensitivity.valueAsNumber;
+    return Number.isFinite(sensitivity) && sensitivity > 0 ? {device:'mouse', sensitivity} : null;
+  }
   function inspectionArea() {
     const area = getCurrentArea();
     return [area.width, area.height].every(value => Number.isFinite(value) && value > 0 && value <= 1000) ? area : null;
@@ -631,8 +650,9 @@
         applyResolvedReplayName(replay, response);
         if (response.history?.id) {
           sessionRecommendationRequest++;
-          sessionInspectedIds.add(response.history.id);
-          if (sessionInspectedIds.size > maxCheckedReplays) sessionInspectedIds.delete(sessionInspectedIds.values().next().value);
+          const ids = area.device === 'mouse' ? mouseSessionIds : tabletSessionIds;
+          ids.add(response.history.id);
+          if (ids.size > maxCheckedReplays) ids.delete(ids.values().next().value);
           if (options.recordSession !== false) persistSessionInspectedIds();
           rememberStabilityReplay(response, replay);
         }
@@ -666,7 +686,7 @@
   }
   function updateBatchControls(message) {
     const count = checkedReplays.size;
-    const area = inspectionArea();
+    const area = replaySetup();
     const range = el.replayAgeRange.value;
     const clients = state.client === 'both' ? ['stable', 'lazer'] : [state.client];
     const rangeLoaded = clients.every(name => replaySnapshots.has(`${name}:${range}`));
@@ -675,8 +695,8 @@
     $('compareReplays').disabled = classifying || comparing || count === 0 || !area;
     $('clearCheckedReplays').disabled = classifying || comparing || count === 0;
     $('inspectionAreaStatus').textContent = area
-      ? `Selected area: ${area.name} · ${area.width} × ${area.height} mm`
-      : 'Choose a saved area or enter its width and height in Tablet area.';
+      ? mouseLab ? `Selected sensitivity: ${area.sensitivity}?` : `Selected area: ${area.name} · ${area.width} × ${area.height} mm`
+      : mouseLab ? 'Enter the osu! sensitivity used for these plays.' : 'Choose a saved area or enter its width and height in Tablet area.';
     $('selectReplaysInRange').disabled = comparing || classifying || !rangeLoaded || replayRangeLoading || el.replayList.hasAttribute('aria-busy') ||
       !hasUnselectedReplayInRange();
     if (comparing && !message) return;
@@ -704,15 +724,15 @@
   }
   async function compareCheckedReplays() {
     if (comparing || !checkedReplays.size) return;
-    const area = inspectionArea();
+    const area = replaySetup();
     if (!area) {
-      updateBatchControls('Choose the area you used for these plays first.');
-      el.areaWidth.focus();
+      updateBatchControls(`Choose the ${replaySetupName()} you used for these plays first.`);
+      (mouseLab ? mouseSensitivity : el.areaWidth).focus();
       return;
     }
     const plays = [...checkedReplays.values()];
     stabilityPlays.clear();
-    sessionInspectedIds.clear();
+    sessionIds().clear();
     $('areaSuggestionStatus').textContent = '';
     persistSessionInspectedIds();
     sessionRecommendationRequest++;
@@ -755,7 +775,7 @@
           }
           if (result.history?.id) {
             ids.push(result.history.id);
-            sessionInspectedIds.add(result.history.id);
+            sessionIds().add(result.history.id);
           }
           setReplayProgress(replay.path, 'Inspected · click to view', 1);
         } catch (error) {
@@ -788,7 +808,7 @@
       }
       for (const replay of waiting) setReplayProgress(replay.path, 'Map scan still running. Inspect again after the map appears.', 0);
       persistSessionInspectedIds();
-      const result = await api('/api/compare', {method:'POST', body:JSON.stringify({ids, settings:getComparisonSettings()})});
+      const result = await api('/api/compare', {method:'POST', body:JSON.stringify({ids, device:mouseLab ? 'mouse' : 'tablet', settings:getComparisonSettings()})});
       checkedRecommendation = result;
       sessionRecommendation = result;
       $('viewAreaRecommendation').classList.toggle('hidden', ids.length === 0);
@@ -1096,11 +1116,11 @@
     el.confidenceTag.textContent = '';
     heading.textContent = 'Analyzing replay…';
     prompt.textContent = 'Matching the replay to its beatmap.';
-    const area = inspectionArea();
+    const area = replaySetup();
     if (!area) {
-      heading.textContent = 'Choose a tablet area first';
-      prompt.textContent = 'Select a saved area or enter both dimensions in millimetres, then click the replay again.';
-      el.areaWidth.focus();
+      heading.textContent = `Choose your ${replaySetupName()} first`;
+      prompt.textContent = mouseLab ? 'Enter your osu! sensitivity, then click the replay again.' : 'Select a saved area or enter both dimensions in millimetres, then click the replay again.';
+      (mouseLab ? mouseSensitivity : el.areaWidth).focus();
       return;
     }
     if ($('analysisPanel').getBoundingClientRect().top > innerHeight) $('analysisPanel').scrollIntoView({ block: 'start' });
@@ -1130,7 +1150,8 @@
       const duplicate = Boolean(historyMeta.duplicate ?? response.duplicate);
       const reinspected = Boolean(historyMeta.reinspected);
       const areaUpdated = Boolean(historyMeta.areaUpdated ?? response.areaUpdated);
-      if (duplicate && reinspected) showToast(areaUpdated ? 'Replay reinspected. Its cursor-stop data and saved area were updated.' : 'Replay reinspected. Its cursor-stop data was updated for area suggestions.');
+      if (area.device === 'mouse') showToast(reinspected ? 'Replay reinspected. Sensitivity history was updated.' : 'Analysis complete. This play was added to sensitivity history.');
+      else if (duplicate && reinspected) showToast(areaUpdated ? 'Replay reinspected. Its cursor-stop data and saved area were updated.' : 'Replay reinspected. Its cursor-stop data was updated for area suggestions.');
       else if (duplicate && areaUpdated) showToast('Replay already analyzed. Its saved area metadata was updated.');
       else if (duplicate) showToast('Replay already analyzed. History keeps one entry per replay.');
       else if (historyMeta.recorded === false || response.recorded === false) showToast('Analysis complete. This play was not added to area comparison history.');
@@ -1567,8 +1588,8 @@
   }
   async function refreshSessionRecommendation() {
     const request = ++sessionRecommendationRequest;
-    const ids = [...sessionInspectedIds];
-    const result = await api('/api/compare', {method:'POST', body:JSON.stringify({ids, settings:getComparisonSettings()})});
+    const ids = [...sessionIds()];
+    const result = await api('/api/compare', {method:'POST', body:JSON.stringify({ids, device:mouseLab ? 'mouse' : 'tablet', settings:getComparisonSettings()})});
     if (request !== sessionRecommendationRequest) return false;
     sessionRecommendation = result;
     renderRecommendation();
@@ -1586,7 +1607,7 @@
         try {
           const recent = await api('/api/history/recent-session');
           if (request !== historyRequest) return;
-          if (Array.isArray(recent.ids)) for (const id of recent.ids) if (typeof id === 'string') sessionInspectedIds.add(id);
+          if (Array.isArray(recent.ids)) for (const id of recent.ids) if (typeof id === 'string') tabletSessionIds.add(id);
           persistSessionInspectedIds();
         } catch { persistSessionInspectedIds(); }
       }
@@ -1596,20 +1617,21 @@
     } catch { return false; }
   }
   function renderHistory() {
-    el.historyCount.textContent = (state.recommendation?.evidence?.inspected ?? state.history.length).toLocaleString();
-    if (!state.history.length) {
-      el.historyList.innerHTML = '<div class="history-empty">Your analyzed plays and area notes will collect here.</div>';
+    const history = state.history.filter(record => (record.area?.device === 'mouse') === mouseLab);
+    el.historyCount.textContent = (mouseLab ? history.length : state.recommendation?.evidence?.inspected ?? history.length).toLocaleString();
+    if (!history.length) {
+      el.historyList.innerHTML = '<div class="history-empty">Your analyzed plays will collect here.</div>';
       return;
     }
     el.historyList.replaceChildren();
-    state.history.slice(0, 5).forEach(record => {
+    history.slice(0, 5).forEach(record => {
       const row = document.createElement('div'); row.className = 'history-row';
       const title = record.title || record.mapTitle || record.name || record.replayName || 'Analyzed play';
       const playerName = record.playerName || 'Unknown player';
       const area = record.area || {};
       const areaValue = area.width && area.height ? `${area.width} × ${area.height} mm` : '';
       const areaName = area.name || record.areaName;
-      const areaLabel = areaValue ? (areaName ? `Area: ${areaName} (${areaValue})` : `Area: ${areaValue}`) : 'No area entered';
+      const areaLabel = area.device === 'mouse' ? `Sensitivity: ${area.sensitivity}?` : areaValue ? (areaName ? `Area: ${areaName} (${areaValue})` : `Area: ${areaValue}`) : 'No area entered';
       const when = fmtDate(record.createdAt || record.date || record.timestamp);
       const trajectoryCandidates = metricNumber(record.trajectoryCandidates ?? record.summary?.trajectoryCandidates);
       const trajectorySamples = metricNumber(record.trajectorySamples ?? record.summary?.trajectorySamples);
@@ -1628,7 +1650,7 @@
     renderAreaOverview();
     if (!rec) {
       el.suggestionTitle.textContent = 'Inspect replays for this session';
-      el.suggestionText.textContent = 'Select plays and inspect them to calculate an area suggestion for this session.';
+      el.suggestionText.textContent = `Select plays and inspect them to calculate a ${replaySetupName()} suggestion for this session.`;
       return;
     }
     el.suggestionTitle.textContent = rec.message || 'Not enough comparable plays yet';
@@ -1731,7 +1753,7 @@
   $('importPlayerSelect').addEventListener('change', renderImportRecommendation);
   $('deleteImportProfile').addEventListener('click', deleteImportProfile);
   $('compareReplays').addEventListener('click', compareCheckedReplays);
-  $('viewAreaRecommendation').addEventListener('click', () => showWorkspaceView('areas'));
+  $('viewAreaRecommendation').addEventListener('click', () => mouseLab ? $('suggestionPanel').scrollIntoView({block:'nearest'}) : showWorkspaceView('areas'));
   $('selectReplaysInRange').addEventListener('click', checkReplaysInRange);
   $('clearCheckedReplays').addEventListener('click', () => {
     checkedReplays.clear();
@@ -2459,7 +2481,35 @@
   });
   $('stabilityRepeatCount').addEventListener('change', renderStability);
   function showWorkspaceView(view) {
-    $('replayView').classList.toggle('hidden', view !== 'replays');
+    const nextMouseLab = view === 'mouse';
+    if (nextMouseLab !== mouseLab && (comparing || importingManualReplays)) return;
+    if (nextMouseLab !== mouseLab) {
+      mouseLab = nextMouseLab;
+      analysisRequest++;
+      state.analysis = null;
+      el.analysisResults.classList.add('hidden');
+      el.analyzePrompt.classList.remove('hidden');
+      el.analyzePrompt.querySelector('strong').textContent = 'Pick a replay to inspect';
+      el.analyzePrompt.querySelector(':scope > span').textContent = 'The replay lab follows cursor trajectory and landing around each target.';
+      el.analysisTitle.textContent = 'Replay breakdown';
+      el.confidenceTag.textContent = '';
+      checkedRecommendation = sessionRecommendation = null;
+      $('viewAreaRecommendation').classList.add('hidden');
+      renderHistory();
+      renderRecommendation();
+      void refreshSessionRecommendation().catch(() => {});
+    }
+    $('replayView').classList.toggle('hidden', view !== 'replays' && view !== 'mouse');
+    $('mouseSensitivityEditor').classList.toggle('hidden', !mouseLab);
+    areaEditor.classList.toggle('hidden', mouseLab);
+    $('replayDevice').textContent = mouseLab ? 'Mouse' : 'Tablet';
+    $('setupExperimentLabel').textContent = mouseLab ? 'SENSITIVITY EXPERIMENT' : 'AREA EXPERIMENT';
+    $('setupAnalysisNote').textContent = mouseLab
+      ? 'Sensitivity suggestions need repeated, comparable plays. One replay can?t tell us which sensitivity will feel best.'
+      : 'Area suggestions need repeated, comparable plays. One replay can?t tell us which area will feel best.';
+    $('setupNotebookTitle').textContent = mouseLab ? 'Sensitivity notebook' : 'Area notebook';
+    $('viewAreaRecommendation').textContent = `View ${replaySetupName()} recommendation`;
+    updateBatchControls();
     $('importView').classList.toggle('hidden', view !== 'imports');
     $('stabilityView').classList.toggle('hidden', view !== 'stability');
     $('tapFlowView').classList.toggle('hidden', view !== 'tap-flow');
@@ -2470,14 +2520,14 @@
     if (view === 'stability') renderStability();
     $('areaView').classList.toggle('hidden', view !== 'areas');
     $('settingsView').classList.toggle('hidden', view !== 'settings');
-    const navigation = {replays:'replayNav',imports:'importNav',stability:'stabilityNav',areas:'areasNav',settings:'settingsNav'};
+    const navigation = {replays:'replayNav',mouse:'mouseNav',imports:'importNav',stability:'stabilityNav',areas:'areasNav',settings:'settingsNav'};
     for (const [name,id] of Object.entries(navigation)) {
       const button = $(id);
       button.classList.toggle('active', view === name);
       if (view === name) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     }
-    $('activePageName').textContent = ({replays:'Replay lab',imports:'Import replays',stability:'Aim stability',areas:'Tablet areas',settings:'Settings'})[view] || 'Replay lab';
+    $('activePageName').textContent = ({replays:'Replay Lab Tablet',mouse:'Replay Lab Mouse',imports:'Import replays',stability:'Aim stability',areas:'Tablet areas',settings:'Settings'})[view] || 'Replay lab';
     if (view === 'areas') $('areaEditorSlot').append(areaEditor);
     else if (view === 'tap-flow') $('tapAreaEditorSlot').append(areaEditor);
     else areaEditorHome.after(areaEditor);
@@ -2489,6 +2539,7 @@
     window.scrollTo(0, 0);
   }
   $('replayNav').addEventListener('click', () => showWorkspaceView('replays'));
+  $('mouseNav').addEventListener('click', () => showWorkspaceView('mouse'));
   $('importNav').addEventListener('click', () => showWorkspaceView('imports'));
   $('stabilityNav').addEventListener('click', () => showWorkspaceView('stability'));
   $('areasNav').addEventListener('click', () => showWorkspaceView('areas'));
