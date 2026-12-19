@@ -1,4 +1,4 @@
-use crate::{library, state::AppState, store::Roots};
+use crate::{state::AppState, store::Roots};
 use axum::{extract::State, http::StatusCode, Json};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -81,23 +81,31 @@ pub async fn set_roots(
     Json(v): Json<Value>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let mut cfg = s.settings.write().await;
-    for (field, key) in [("stableRoot", "stable_root"), ("lazerRoot", "lazer_root")] {
+    let mut roots = cfg.roots.clone();
+    for (field, client, guidance) in [
+        ("stableRoot", "stable", "Choose the osu!stable folder that contains Songs or the replay folders."),
+        ("lazerRoot", "lazer", "Choose the osu!lazer data folder that contains files, usually %APPDATA%\\osu."),
+    ] {
         if let Some(raw) = v[field].as_str() {
             let p = raw.trim();
-            if !p.is_empty() && !std::path::Path::new(p).is_dir() {
+            let path = std::path::Path::new(p);
+            if !p.is_empty() && !path.is_dir() {
                 return Err(err(
                     StatusCode::BAD_REQUEST,
-                    &format!("{field} is not an existing folder."),
+                    &format!("That folder does not exist or cannot be accessed. {guidance}"),
                 ));
             }
-            if key == "stable_root" {
-                cfg.roots.stable_root = p.into()
+            if !p.is_empty() && crate::api::replays::folder_status(path, client)["usable"] != true {
+                return Err(err(StatusCode::BAD_REQUEST, guidance));
+            }
+            if client == "stable" {
+                roots.stable_root = p.into()
             } else {
-                cfg.roots.lazer_root = p.into()
+                roots.lazer_root = p.into()
             }
         }
     }
-    let roots = cfg.roots.clone();
+    cfg.roots = roots;
     drop(cfg);
     s.persist().await.map_err(|_| {
         err(
@@ -105,14 +113,7 @@ pub async fn set_roots(
             "Could not save osu! folders.",
         )
     })?;
-    let mut detected = library::detect_roots();
-    if !roots.stable_root.is_empty() {
-        detected.stable = Some(roots.stable_root.into());
-    }
-    if !roots.lazer_root.is_empty() {
-        detected.lazer = Some(roots.lazer_root.into());
-    }
-    *s.detected_roots.write().await = detected;
+    s.refresh_roots().await;
     Ok(crate::api::replays::status(State(s)).await)
 }
 pub async fn delete_profile(

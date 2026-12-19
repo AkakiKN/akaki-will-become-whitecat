@@ -1,11 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod activity;
 mod api;
 mod approach;
 mod library;
 mod legacy_area;
 mod parser;
 mod recommendation;
+mod review;
+mod straightness;
 mod scores_db;
 mod store;
 mod state;
@@ -54,8 +57,14 @@ fn open_credit_link(link: &str) -> Result<(), String> {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![choose_folder, open_credit_link])
+        .manage(activity::ActivityLock::default())
+        .invoke_handler(tauri::generate_handler![
+            choose_folder, open_credit_link, activity::activity_record, activity::activity_summary,
+            activity::activity_set_paused, activity::activity_clear,
+            activity::activity_straightness, activity::activity_review_next, activity::activity_annotate, activity::activity_undo_annotation
+        ])
         .setup(|app| {
+            let app_handle = app.handle().clone();
             if let Ok(helper) = app.path().resolve("resources/osu-map-style.exe", tauri::path::BaseDirectory::Resource) {
                 std::env::set_var("OSU_MAP_STYLE_HELPER", helper);
             }
@@ -84,7 +93,7 @@ fn main() {
                             }
                         };
                         let _ = ready_tx.send(Ok(()));
-                        if let Err(error) = api::serve(listener).await {
+                        if let Err(error) = api::serve(listener, app_handle).await {
                             eprintln!("Local replay service stopped: {error:#}");
                         }
                     });

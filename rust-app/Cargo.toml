@@ -1,6 +1,6 @@
 [package]
 name = "akaki-whitecat"
-version = "0.3.3"
+version = "0.3.4"
 description = "Local osu! replay analysis"
 edition = "2021"
 rust-version = "1.80"
@@ -21,6 +21,7 @@ http = "1"
 lzma-rs = "0.3"
 md-5 = "0.10"
 mime_guess = "2"
+notify = "6"
 regex = "1"
 rfd = "0.15"
 serde = { version = "1", features = ["derive"] }

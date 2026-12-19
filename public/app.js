@@ -8,7 +8,37 @@
   let listRequest = 0;
   let replayRangeLoading = false;
   let classifying = false;
-  let scanTimer;
+  const replayFeeds = {
+    library: {revision: -1, active: false, pending: null},
+    tap: {revision: -1, active: false, pending: null}
+  };
+  function trackReplayLoad(feed, load) {
+    feed.active = true;
+    const pending = load().finally(() => {
+      if (feed.pending === pending) feed.pending = null;
+    });
+    feed.pending = pending;
+    return pending;
+  }
+  async function checkReplayRevision() {
+    try {
+      const {revision} = await requestApi('/api/replays/revision', {cache:'no-store', signal:AbortSignal.timeout(5000)});
+      if (replayFeeds.library.active && !replayFeeds.library.pending && revision !== replayFeeds.library.revision) {
+        void loadReplays({background:true});
+      }
+      if (replayFeeds.tap.active && !replayFeeds.tap.pending && revision !== replayFeeds.tap.revision) {
+        void loadTapReplays();
+      }
+    } catch {
+      // A disconnected service will be checked again on the next tick.
+    } finally {
+      setTimeout(checkReplayRevision, 1500);
+    }
+  }
+  function sameReplayRows(a, b) {
+    return a.length === b.length && a.every((row, i) =>
+      Object.keys(row).every(key => row[key] === b[i][key]));
+  }
   let analysisRequest = 0;
   let historyRequest = 0;
   const $ = (id) => document.getElementById(id);
@@ -30,6 +60,7 @@
   let deletingAreaPreset = false;
   const selectedManualImports = new Set();
   let manualImportSequence = 0;
+  const noSuggestionGuidance = 'Keep the current setup for now. You can lower the evidence thresholds in Settings if you are comfortable with lower-confidence suggestions. For practice, try a slower pass and pick out the next circle before moving.';
   let checkedRecommendation = null;
   const sessionInspectionStorageKey = 'whitecat-replay-lab-current-session-v2';
   const comparisonSettingsStorageKey = 'whitecat-area-check-settings-v1';
@@ -106,7 +137,10 @@
     const values = Object.fromEntries(comparisonSettingIds.map(id => [id, Number($(id).value)]));
     const presetIndex = comparisonPresets.findIndex(preset => comparisonSettingIds.every(id => values[id] === preset.values[id]));
     if (presetIndex >= 0) $('checkStrictness').value = String(presetIndex + 1);
-    $('checkStrictnessLabel').textContent = presetIndex >= 0 ? comparisonPresets[presetIndex].label : 'Custom';
+    const label = presetIndex >= 0 ? comparisonPresets[presetIndex].label : 'Custom';
+    $('checkStrictnessLabel').textContent = label;
+    $('areaStrictnessLabel').textContent = label;
+    $('areaStrictness').value = $('checkStrictness').value;
   }
   function applyStrictnessPreset() {
     const preset = comparisonPresets[Number($('checkStrictness').value) - 1] || comparisonPresets[2];
@@ -174,6 +208,33 @@
   applyUiScale(uiScale);
 
   async function api(path, options = {}) {
+    const started = performance.now();
+    const epoch = activity.epoch();
+    const {activitySource, ...request} = options;
+    const source = activitySource ?? (path === '/api/analyze' ? 'library'
+      : path.startsWith('/api/import/analyze?') ? 'import' : null);
+    try {
+      const body = await requestApi(path, request);
+      if (source && epoch === activity.epoch()) activity.tracesSampled(body?.reviewQueued, body?.reviewUnavailable);
+      if (source && body?.summary) {
+        const counts = ['overshoots', 'undershoots', 'lateral_misses', 'centered', 'unmatched_circles']
+          .map(key => body.summary[key]);
+        activity.record({kind: 'analysis', source, counts, outcome: 'success',
+          elapsed_ms: Math.round(performance.now() - started)}, epoch);
+      }
+      return body;
+    } catch (error) {
+      if (source) {
+        const outcome = error.code === 'REQUEST_TIMEOUT' ? 'timeout'
+          : error.code === 'MAP_SCAN_PENDING' ? 'map_pending' : 'failed';
+        activity.record({kind: 'analysis', source, counts: null, outcome,
+          elapsed_ms: Math.round(performance.now() - started)}, epoch);
+      }
+      throw error;
+    }
+  }
+
+  async function requestApi(path, options) {
     const apiOrigin = window.__TAURI__ ? 'http://127.0.0.1:43171' : '';
     let response;
     try {
@@ -239,14 +300,15 @@
   }
   function renderAreaOverview() {
     const rec = mouseLab ? null : sessionRecommendation?.recommendation;
+    const insufficient = rec?.status === 'insufficient-evidence';
     const currentArea = getCurrentArea();
     const baseline = rec?.baseline || currentArea;
     $('currentAreaReading').textContent = areaText(currentArea, 'Enter your area');
-    $('suggestedAreaReading').textContent = areaText(rec?.suggestedArea, 'No suggestion yet');
+    $('suggestedAreaReading').textContent = areaText(rec?.suggestedArea, insufficient ? 'No suggestion' : 'No suggestion yet');
     $('suggestedAreaDiagram').classList.toggle('hidden', !rec?.suggestedArea);
     const suggestionDetails = rec?.suggestedArea
       ? `${rec.status === 'trial' ? 'Trial size.' : rec.status === 'balanced' ? 'No resize needed.' : 'Previously tested.'} ${rec.reason || ''}`
-      : [rec?.message || 'Inspect replays to get a suggestion.', rec?.reason].filter(Boolean).join(' ');
+      : [rec?.message || 'Inspect replays to get a suggestion.', rec?.reason, insufficient && noSuggestionGuidance].filter(Boolean).join(' ');
     $('areaSuggestionDetails').textContent = [suggestionDetails, rec?.rotationHint?.message, rec?.rotationHint?.reason]
       .filter(Boolean).join(' ');
     const evidence = rec?.evidence;
@@ -289,36 +351,49 @@
     }
     $('tabletAreaChange').textContent = change;
   }
-  function clientInfo() { return state.status?.clients?.[state.client] || {}; }
   function clientName(client = state.client) {
     return client === 'both' ? 'Both clients' : (client === 'lazer' || client === 'osu!lazer') ? 'osu!lazer' : 'osu!stable';
   }
+  const folderControls = ['stablePathButton', 'lazerPathButton', 'setupStableFolder',
+    'setupLazerFolder', 'setupDetectFolders', 'detectFoldersButton'];
+  let changingFolders = false;
+
+  function hasUsableFolder() {
+    return ['stable', 'lazer'].some(client => state.status?.clients?.[client]?.usable);
+  }
+
   function updateClientHeader() {
-    el.clientFolderLabel.textContent = clientName();
-    const combined = state.client === 'both';
-    $('pathButton').classList.toggle('hidden', combined);
-    $('stablePathButton').classList.toggle('hidden', !combined);
-    $('lazerPathButton').classList.toggle('hidden', !combined);
-    if (combined) {
-      const clients = state.status?.clients;
-      const installed = ['stable', 'lazer'].filter(client => clients?.[client]?.present);
-      el.folderState.textContent = clients ? (installed.map(clientName).join(' · ') || 'No clients detected') : 'Looking for folders';
-      el.folderState.title = installed.map(client => clients[client].root).join('\n');
-      return;
-    }
-    const info = clientInfo();
-    if (info.root) {
-      const shortPath = info.root.length > 35 ? `…${info.root.slice(-32)}` : info.root;
-      el.folderState.textContent = shortPath;
-      el.folderState.title = info.root;
-    } else if (info.present === false) {
-      el.folderState.textContent = 'Client folder not found';
-      el.folderState.title = '';
-    } else {
-      el.folderState.textContent = 'Looking for client folder';
-      el.folderState.title = '';
+    const clients = state.status?.clients;
+    $('folderSetup').classList.toggle('hidden', !clients || hasUsableFolder());
+    el.clientFolderLabel.textContent = 'Game data';
+    const folders = ['stable', 'lazer'].map(client => {
+      const info = clients?.[client];
+      return `${clientName(client)}: ${info?.usable ? info.root : info?.root ? `Unavailable (${info.root})` : 'Not found'}`;
+    });
+    el.folderState.textContent = clients ? folders.join(' | ') : 'Looking for folders';
+  }
+
+  function folderFeedback(message) {
+    $('setupFolderFeedback').textContent = message;
+    $('settingsFolderFeedback').textContent = message;
+  }
+
+  async function changeFolders(action) {
+    if (changingFolders) return;
+    changingFolders = true;
+    updateBatchControls();
+    folderFeedback('');
+    try {
+      await action();
+    } catch (error) {
+      folderFeedback(error.message);
+      showToast(error.message, true);
+    } finally {
+      changingFolders = false;
+      updateBatchControls();
     }
   }
+
   function escapeText(value) { return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[ch])); }
 
   let retryTimer;
@@ -361,16 +436,19 @@
     Object.assign(replay, metadata);
     if (visibleMatchChanged) renderReplayList();
   }
-  async function loadReplays({ keepSelection = true, background = false } = {}) {
+  function loadReplays(options) {
+    return trackReplayLoad(replayFeeds.library, () => readLibraryReplays(options));
+  }
+  async function readLibraryReplays({ keepSelection = true, background = false } = {}) {
     clearTimeout(retryTimer);
-    clearTimeout(scanTimer);
     const request = ++listRequest;
     const client = state.client;
     const range = el.replayAgeRange.value;
     const since = Number(range) === 0 ? 0 : replayDateStart(Number(range), new Date());
     const snapshotKey = name => `${name}:${range}`;
     const clients = client === 'both' ? ['stable', 'lazer'] : [client];
-    replayRangeLoading = !clients.every(name => replaySnapshots.has(snapshotKey(name)));
+    const wasLoading = replayRangeLoading;
+    replayRangeLoading = (background && wasLoading) || !clients.every(name => replaySnapshots.has(snapshotKey(name)));
     if (!keepSelection) state.selectedReplay = null;
     if (!background && !clients.some(name => replaySnapshots.has(snapshotKey(name)))) {
       el.replayList.setAttribute('aria-busy', 'true');
@@ -380,19 +458,16 @@
     }
     const pending = new Set(clients);
     let failed = 0;
+    let revision = Infinity;
     let scanning = false;
     let renderOnFirstResult = !background;
     function showAvailable() {
       if (request !== listRequest) return false;
       const replays = clients.flatMap(name => replaySnapshots.get(snapshotKey(name)) || []);
-      const changed = renderOnFirstResult || el.replayList.hasAttribute('aria-busy') || replays.length !== state.replays.length ||
-        replays.some((row, i) => row.path !== state.replays[i].path || row.title !== state.replays[i].title ||
-          row.artist !== state.replays[i].artist || row.difficulty !== state.replays[i].difficulty ||
-          row.source !== state.replays[i].source || row.client !== state.replays[i].client ||
-          row.playerName !== state.replays[i].playerName || row.modifiedAt !== state.replays[i].modifiedAt);
+      const changed = renderOnFirstResult || el.replayList.hasAttribute('aria-busy') || !sameReplayRows(replays, state.replays);
       renderOnFirstResult = false;
       state.replays = replays;
-      refreshPlayerFilter();
+      if (changed) refreshPlayerFilter();
       el.replayCount.textContent = String(state.replays.length);
       el.libraryDescription.textContent = state.replays.length
         ? (client === 'both' ? 'One library for osu!stable and osu!lazer' : `Showing ${clientName(client)} plays`)
@@ -400,8 +475,12 @@
       updateClientHeader();
       el.replayList.removeAttribute('aria-busy');
       updateBatchControls();
-      if (changed) renderReplayList();
-      if (pending.size || scanning || failed) {
+      if (changed) {
+        const scroll = el.replayList.scrollTop;
+        renderReplayList();
+        el.replayList.scrollTop = scroll;
+      }
+      if ((!background && pending.size) || scanning || failed) {
         replayRangeLoading = true;
         updateBatchControls();
         el.libraryDescription.textContent = pending.size ? `Loading ${[...pending].map(clientName).join(' and ')}…` :
@@ -409,13 +488,14 @@
         if (!state.replays.length) renderEmpty('Scanning local replays', 'The list will update as the app finds them.');
       }
     }
-    if (clients.some(name => replaySnapshots.has(snapshotKey(name)))) showAvailable();
+    if (!background && clients.some(name => replaySnapshots.has(snapshotKey(name)))) showAvailable();
     await Promise.all(clients.map(async name => {
       try {
         const data = await api(`/api/replays?client=${name}&since=${since}`, {signal:AbortSignal.timeout(25000)});
         if (request !== listRequest) return;
         replaySnapshots.set(snapshotKey(name), Array.isArray(data) ? data : data.replays || []);
         scanning ||= Boolean(data.scanning);
+        revision = Math.min(revision, data.revision ?? -1);
         setConnection('online', 'Local app connected');
       } catch {
         failed++;
@@ -427,7 +507,8 @@
     if (request !== listRequest) return false;
     replayRangeLoading = scanning || Boolean(failed) || !clients.every(name => replaySnapshots.has(snapshotKey(name)));
     updateBatchControls();
-    if (scanning || failed) scanTimer = setTimeout(() => void loadReplays({background:true}), 7000);
+    if (wasLoading && !replayRangeLoading && !state.replays.length) renderReplayList();
+    replayFeeds.library.revision = failed ? -1 : revision;
     return failed < clients.length;
   }
   function renderEmpty(title, message) {
@@ -547,7 +628,10 @@
         image.src = `${origin}/api/map-background/${replay.beatmapHash.toLowerCase()}`;
         row.querySelector('.map-thumb').append(image);
       }
-      row.addEventListener('click', () => selectReplay(replay, row));
+      row.addEventListener('click', () => {
+        activity.record({kind: 'action', id: 'selectReplay'});
+        void selectReplay(replay, row);
+      });
       const progress = document.createElement('span');
       progress.className = 'replay-inspect-state hidden';
       progress.innerHTML = '<progress max="1" aria-label="Replay inspection"></progress><span></span>';
@@ -564,6 +648,7 @@
       check.disabled = comparing || classifying;
       replayCheckboxes.set(replay.path, check);
       check.addEventListener('change', () => {
+        activity.record({kind: 'action', id: 'checkReplay'});
         if (check.checked && checkedReplays.size >= maxCheckedReplays) {
           check.checked = false;
           showToast(`Compare up to ${maxCheckedReplays.toLocaleString()} replays at a time.`, true);
@@ -690,7 +775,7 @@
     const range = el.replayAgeRange.value;
     const clients = state.client === 'both' ? ['stable', 'lazer'] : [state.client];
     const rangeLoaded = clients.every(name => replaySnapshots.has(`${name}:${range}`));
-    for (const id of ['pathButton','stablePathButton','lazerPathButton']) $(id).disabled = comparing || classifying || importingManualReplays;
+    for (const id of folderControls) $(id).disabled = changingFolders || comparing || classifying || importingManualReplays;
     $('selectAimMaps').disabled = comparing || classifying || !rangeLoaded || replayRangeLoading || !state.replays.length;
     $('compareReplays').disabled = classifying || comparing || count === 0 || !area;
     $('clearCheckedReplays').disabled = classifying || comparing || count === 0;
@@ -901,6 +986,7 @@
   function renderImportRecommendation() {
     const select = $('importPlayerSelect');
     const result = $('importRecommendationResult');
+    $('importEvidenceSettings').classList.add('hidden');
     const player = importRecommendations.find(item => item.playerName === select.value);
     $('deleteImportProfile').disabled = !player || importingManualReplays;
     if (!player) {
@@ -908,11 +994,13 @@
       return;
     }
     const recommendation = player.recommendation || {};
+    const insufficient = recommendation.status === 'insufficient-evidence';
+    $('importEvidenceSettings').classList.toggle('hidden', !insufficient);
     const rotationHint = recommendation.rotationHint?.status === 'side-bias'
       ? `${recommendation.rotationHint.message} ${recommendation.rotationHint.reason}` : '';
     result.textContent = [
       `${player.playerName} · ${player.replayCount || 0} imported plays`,
-      recommendation.message,
+      insufficient ? `No suggestion. ${recommendation.message} ${noSuggestionGuidance}` : recommendation.message,
       recommendation.reason,
       rotationHint,
     ].filter(Boolean).join(' — ');
@@ -923,6 +1011,7 @@
     const status = $('importRecommendationStatus');
     const previous = select.value;
     $('importRecommendationResult').textContent = '';
+    $('importEvidenceSettings').classList.add('hidden');
     status.textContent = 'Loading recommendations from imported replays…';
     $('loadImportRecommendations').disabled = true;
     try {
@@ -947,6 +1036,7 @@
   async function deleteImportProfile() {
     if (importingManualReplays) return;
     const playerName = $('importPlayerSelect').value;
+    $('importEvidenceSettings').classList.add('hidden');
     const player = importRecommendations.find(item => item.playerName === playerName);
     if (!player) return;
     const count = Number(player.replayCount) || 0;
@@ -1326,6 +1416,14 @@
     el.patternValue.textContent = pattern;
     el.patternCaption.textContent = `Over ${over} · Under ${under} · Centered ${centered} · Entered ${enteredTargets} · No entry ${notEnteredTargets} · Side-offset flags ${missAim} · Uncertain ${uncertain}`;
     el.sampleCount.textContent = `${trajectorySamples} measured stops · ${targetCircles} target circles`;
+    const incoming = summary.incomingCounts;
+    $('incomingSummary').textContent = incoming && trajectorySamples ? [
+      `${incoming.persistent || 0} consistently off-line (excluded from recommendations)`,
+      `${incoming.late_drift || 0} late drift`,
+      `${incoming.corrected || 0} corrected`,
+      `${incoming.aligned || 0} aligned`,
+      `${incoming.uncertain || 0} uncertain`,
+    ].join(' · ') : '';
     el.aimDetailSub.textContent = 'Over/under describes the stop along its approach. Side-offset misses are separate; a short stop before the circle is still an undershoot.';
     const confidence = trajectorySamples;
     el.confidenceTag.className = `confidence-tag ${confidence >= 100 ? 'good' : confidence >= 20 ? '' : 'warn'}`;
@@ -1647,20 +1745,22 @@
   }
   function renderRecommendation() {
     const rec = sessionRecommendation?.recommendation;
+    const insufficient = rec?.status === 'insufficient-evidence';
+    $('sessionEvidenceSettings').classList.toggle('hidden', !insufficient);
     renderAreaOverview();
     if (!rec) {
       el.suggestionTitle.textContent = 'Inspect replays for this session';
       el.suggestionText.textContent = `Select plays and inspect them to calculate a ${replaySetupName()} suggestion for this session.`;
       return;
     }
-    el.suggestionTitle.textContent = rec.message || 'Not enough comparable plays yet';
+    el.suggestionTitle.textContent = insufficient ? 'No suggestion' : rec.message || 'Not enough comparable plays yet';
     const stats = Array.isArray(rec.stats) ? rec.stats.slice(0, 3) : [];
     const comparisons = stats.map(area =>
       `${area.width} × ${area.height} mm, ${area.plays} plays, ${fmtNum(area.medianAimErrorRadii, 2)}× radius`);
     const scope = `Current session, ${sessionRecommendation.plays} inspected plays`;
     const rotationHint = rec.rotationHint?.status === 'side-bias'
       ? `${rec.rotationHint.message} ${rec.rotationHint.reason}` : '';
-    el.suggestionText.textContent = [scope, rec.reason, ...comparisons, rotationHint].filter(Boolean).join(' · ');
+    el.suggestionText.textContent = [scope, insufficient && rec.message, rec.reason, insufficient && noSuggestionGuidance, ...comparisons, rotationHint].filter(Boolean).join(' · ');
   }
   async function setClient(client) {
     if (client === state.client) return;
@@ -1673,7 +1773,7 @@
   async function setFolder(client) {
     const info = state.status?.clients?.[client] || {};
     const current = info.root || '';
-    try {
+    await changeFolders(async () => {
       const root = window.orbitDesktop
         ? await window.orbitDesktop.chooseFolder(client, current)
         : window.__TAURI__?.core?.invoke
@@ -1681,12 +1781,26 @@
           : window.prompt(`Enter the ${clientName(client)} data folder path to scan:`, current);
       if (root === null) return;
       const body = { [client === 'lazer' ? 'lazerRoot' : 'stableRoot']: root.trim() };
-      await api('/api/roots', { method: 'POST', body: JSON.stringify(body) });
+      state.status = await api('/api/roots', { method: 'POST', body: JSON.stringify(body) });
       replaySnapshots.clear();
       for (const [path, replay] of checkedReplays) if (replay.client === clientName(client)) checkedReplays.delete(path);
-      await loadStatus(); await loadReplays({ keepSelection: false });
+      updateClientHeader();
+      folderFeedback(root.trim() ? 'Folder saved.' : 'Custom folder cleared.');
+      await loadReplays({ keepSelection: false });
       showToast(root.trim() ? 'Folder updated. Scanning for replays…' : 'Custom folder cleared.');
-    } catch (error) { showToast(error.message, true); }
+    });
+  }
+
+  async function detectFolders() {
+    await changeFolders(async () => {
+      folderFeedback('Checking for osu! folders...');
+      state.status = await api('/api/rescan', {method:'POST', body:'{}'});
+      updateClientHeader();
+      folderFeedback(hasUsableFolder()
+        ? 'Found a usable osu! folder.'
+        : 'No usable osu! folder found. Choose your game data folder above.');
+      await loadReplays();
+    });
   }
 
   const stableCheck = $('showStable');
@@ -1700,6 +1814,7 @@
         showToast('Keep at least one client checked.');
         return;
       }
+      activity.record({kind: 'action', id: 'changeReplayFilter'});
       void setClient(stableCheck.checked && lazerCheck.checked ? 'both' : stableCheck.checked ? 'stable' : 'lazer');
     });
   }
@@ -1709,7 +1824,11 @@
     updateBatchControls();
   }
   el.searchInput.addEventListener('input', applyReplayFilters);
-  $('replayPlayerFilter').addEventListener('change', applyReplayFilters);
+  function changeReplayFilter() {
+    activity.record({kind: 'action', id: 'changeReplayFilter'});
+    applyReplayFilters();
+  }
+  $('replayPlayerFilter').addEventListener('change', changeReplayFilter);
   $('showMoreReplays').addEventListener('click', () => {
     visibleReplayLimit += replayPageSize;
     renderReplayList();
@@ -1722,11 +1841,13 @@
   $('importFileList').addEventListener('click', event => {
     const button = event.target.closest('.import-view-aim');
     if (!button || button.disabled) return;
+    activity.record({kind: 'action', id: 'selectImportedResult'});
     void viewImportedAim(button.dataset.importId);
   });
   $('importFileList').addEventListener('change', event => {
     const check = event.target.closest('.import-replay-check');
     if (!check) return;
+    activity.record({kind: 'action', id: 'checkReplay'});
     if (check.checked) selectedManualImports.add(check.dataset.importId);
     else selectedManualImports.delete(check.dataset.importId);
     renderManualImports();
@@ -1750,7 +1871,10 @@
   });
   $('inspectImported').addEventListener('click', inspectManualImports);
   $('loadImportRecommendations').addEventListener('click', loadImportRecommendations);
-  $('importPlayerSelect').addEventListener('change', renderImportRecommendation);
+  $('importPlayerSelect').addEventListener('change', () => {
+    activity.record({kind: 'action', id: 'selectImportedResult'});
+    renderImportRecommendation();
+  });
   $('deleteImportProfile').addEventListener('click', deleteImportProfile);
   $('compareReplays').addEventListener('click', compareCheckedReplays);
   $('viewAreaRecommendation').addEventListener('click', () => mouseLab ? $('suggestionPanel').scrollIntoView({block:'nearest'}) : showWorkspaceView('areas'));
@@ -1769,10 +1893,11 @@
     updateBatchControls();
   });
   el.replayAgeRange.addEventListener('change', () => {
+    activity.record({kind: 'action', id: 'changeReplayFilter'});
     visibleReplayLimit = replayPageSize;
     void loadReplays();
   });
-  document.querySelectorAll('input[name="replaySource"]').forEach(input => input.addEventListener('change', applyReplayFilters));
+  document.querySelectorAll('input[name="replaySource"]').forEach(input => input.addEventListener('change', changeReplayFilter));
   [el.areaName, el.areaWidth, el.areaHeight].forEach(input => input.addEventListener('input', () => {
     el.areaPreset.value = '';
     updateAreaRatio();
@@ -1785,11 +1910,16 @@
   }
   $('refreshButton').addEventListener('click', rescanLibrary);
   $('rescanButton').addEventListener('click', rescanLibrary);
-  $('uiScaleDown').addEventListener('click', () => applyUiScale(uiScale - 0.1));
-  $('uiScaleUp').addEventListener('click', () => applyUiScale(uiScale + 0.1));
+  function changeUiScale(delta) {
+    applyUiScale(uiScale + delta);
+    activity.record({kind: 'setting', id: 'uiScale', value: uiScale});
+  }
+  $('uiScaleDown').addEventListener('click', () => changeUiScale(-0.1));
+  $('uiScaleUp').addEventListener('click', () => changeUiScale(0.1));
   $('mapAimFilters').addEventListener('click', event => {
     const button = event.target.closest('button[data-aim-filter]');
     if (!button) return;
+    activity.record({kind: 'action', id: 'changeMapAimFilter'});
     mapAimFilter = button.dataset.aimFilter;
     mapAimSelection = null;
     $('mapSelectedNote').classList.add('hidden');
@@ -1809,6 +1939,7 @@
   $('mapAimPoints').addEventListener('click', event => {
     const point = event.target.closest('[data-aim-index]');
     if (!point) return;
+    activity.record({kind: 'action', id: 'selectMapNote'});
     mapAimSelection = Number(point.dataset.aimIndex);
     applyMapAimSelection();
   });
@@ -1817,16 +1948,21 @@
     const point = event.target.closest('[data-aim-index]');
     if (!point) return;
     event.preventDefault();
+    activity.record({kind: 'action', id: 'selectMapNote'});
     mapAimSelection = Number(point.dataset.aimIndex);
     applyMapAimSelection();
   });
   $('clearMapNoteSelection').addEventListener('click', () => { mapAimSelection = null; applyMapAimSelection(); });
   el.saveAreaButton.addEventListener('click', saveArea);
   $('deleteAreaPreset').addEventListener('click', deleteAreaPreset);
-  $('pathButton').addEventListener('click', () => setFolder(state.client));
+  $('setupStableFolder').addEventListener('click', () => setFolder('stable'));
+  $('setupLazerFolder').addEventListener('click', () => setFolder('lazer'));
+  $('setupDetectFolders').addEventListener('click', detectFolders);
+  $('detectFoldersButton').addEventListener('click', detectFolders);
   $('stablePathButton').addEventListener('click', () => setFolder('stable'));
   $('lazerPathButton').addEventListener('click', () => setFolder('lazer'));
   el.areaPreset.addEventListener('change', () => {
+    activity.record({kind: 'action', id: 'chooseAreaPreset'});
     const selected = state.areas.find(area => area.id === el.areaPreset.value);
     if (selected) {
       el.areaName.value = selected.name;
@@ -1925,7 +2061,7 @@
       }
     }
   }
-  const tapLab = {rows: [], checked: new Map(), results: [], evidence: new Map(), progress: new Map(), progressElements: new Map(), request: 0, loaded: false, busy: false, scanning: false, timer: null};
+  const tapLab = {rows: [], checked: new Map(), results: [], evidence: new Map(), progress: new Map(), progressElements: new Map(), request: 0, loaded: false, busy: false, scanning: false};
   const tapBatchStorageKey = 'whitecat-tap-flow-last-inspection-v2';
   function tapVisibleReplays() {
     const query = $('tapReplaySearch').value.trim().toLowerCase();
@@ -1937,11 +2073,12 @@
   }
   function refreshTapPlayers() {
     const picker = $('tapReplayPlayer');
-    const selected = picker.value;
+    const selected = picker.selectedOptions[0];
     const names = new Map(tapLab.rows.filter(row => row.playerName).map(row => [row.playerName.toLowerCase(), row.playerName]));
+    if (selected?.value && selected.value !== 'all' && !names.has(selected.value)) names.set(selected.value, selected.text);
     picker.replaceChildren(new Option('All players', 'all'));
     for (const [key, name] of [...names].sort((a, b) => a[1].localeCompare(b[1]))) picker.add(new Option(name, key));
-    if (names.has(selected)) picker.value = selected;
+    if (selected?.value) picker.value = selected.value;
   }
   function renderTapSelection() {
     const list = $('tapReplayList');
@@ -1958,6 +2095,7 @@
       check.checked = tapLab.checked.has(replay.path);
       check.disabled = tapLab.busy;
       check.addEventListener('change', () => {
+        activity.record({kind: 'action', id: 'checkReplay'});
         if (check.checked && tapLab.checked.size >= maxCheckedReplays) {
           check.checked = false;
           $('tapInspectStatus').textContent = `Select up to ${maxCheckedReplays.toLocaleString()} plays at a time.`;
@@ -2037,28 +2175,42 @@
       }
     }
   }
-  async function loadTapReplays() {
-    clearTimeout(tapLab.timer);
+  function loadTapReplays() {
+    return trackReplayLoad(replayFeeds.tap, readTapReplays);
+  }
+  async function readTapReplays() {
     const request = ++tapLab.request;
     const client = $('tapReplayClient').value;
     const range = Number($('tapReplayRange').value);
-    if (tapLab.range !== range) {
-      tapLab.range = range;
-      tapLab.since = range === 0 ? 0 : replayDateStart(range, new Date());
-    }
-    const since = tapLab.since;
+    const since = range === 0 ? 0 : replayDateStart(range, new Date());
     const clients = client === 'both' ? ['stable', 'lazer'] : [client];
-    tapLab.scanning = true;
     const results = await Promise.allSettled(clients.map(name => api(`/api/replays?client=${name}&since=${since}`, {signal:AbortSignal.timeout(25000)})));
     if (request !== tapLab.request) return;
-    tapLab.loaded = results.some(result => result.status === 'fulfilled');
-    tapLab.scanning = results.some(result => result.value?.scanning);
-    tapLab.rows = results.flatMap(({value}) => value?.replays || (Array.isArray(value) ? value : []))
+    const wasLoaded = tapLab.loaded;
+    const wasScanning = tapLab.scanning;
+    const failed = results.some(result => result.status === 'rejected');
+    replayFeeds.tap.revision = failed ? -1 : Math.min(...results.map(result => result.value.revision ?? -1));
+    tapLab.scanning = failed || results.some(result => result.value?.scanning);
+    if (failed) {
+      if (!wasLoaded && !tapLab.busy) $('tapInspectStatus').textContent = 'Could not load replays. Retrying?';
+      return;
+    }
+    const rows = results.flatMap(({value}) => value.replays || (Array.isArray(value) ? value : []))
       .sort((a, b) => replayTime(b) - replayTime(a));
-    refreshTapPlayers();
-    renderTapSelection();
-    if (!tapLab.loaded && !tapLab.busy) $('tapInspectStatus').textContent = 'Could not load replays. Change the range or reopen this tab to retry.';
-    if (tapLab.scanning && !$('tapFlowView').classList.contains('hidden')) tapLab.timer = setTimeout(loadTapReplays, 7000);
+    const changed = !sameReplayRows(rows, tapLab.rows);
+    tapLab.loaded = true;
+    tapLab.range = range;
+    tapLab.rows = rows;
+    if (!wasLoaded && !tapLab.busy) $('tapInspectStatus').textContent = '';
+    if (changed) refreshTapPlayers();
+    if (changed || !wasLoaded || (!rows.length && wasScanning !== tapLab.scanning)) {
+      const list = $('tapReplayList');
+      const scroll = list.scrollTop;
+      renderTapSelection();
+      list.scrollTop = scroll;
+    } else {
+      updateTapControls();
+    }
   }
   function renderTapFlow(analysis) {
     const root = $('tapFlowResults');
@@ -2182,7 +2334,7 @@
     status.textContent = 'Loading cursor positions at each tap…';
     $('tapFlowResults').append(status);
     try {
-      row.detail = await api('/api/analyze', {method:'POST', signal:AbortSignal.timeout(60000),
+      row.detail = await api('/api/analyze', {method:'POST', activitySource:'tap', signal:AbortSignal.timeout(60000),
         body:JSON.stringify({replayPath:row.replay.path, area:row.area, tapOnly:true, viewOnly:true})});
       if (tapLab.results[Number(picker.value)] === row) renderTapFlow(row.detail);
     } catch (error) {
@@ -2411,7 +2563,7 @@
         renderTapBatchProgress();
         setTapProgress(replay.path, 'Inspecting…', null);
         try {
-          const analysis = await api('/api/analyze', {method:'POST', signal:AbortSignal.timeout(60000),
+          const analysis = await api('/api/analyze', {method:'POST', activitySource:'tap', signal:AbortSignal.timeout(60000),
             body:JSON.stringify({replayPath:replay.path, area, tapOnly:true, viewOnly:true, summaryOnly:true})});
           appendTapResult(analysis, replay, area);
           setTapProgress(replay.path, 'Inspected', 1);
@@ -2472,7 +2624,10 @@
     areaEditor.scrollIntoView({block:'nearest'});
     el.areaWidth.focus({preventScroll:true});
   });
-  $('tapReplayResultSelect').addEventListener('change', showTapResult);
+  $('tapReplayResultSelect').addEventListener('change', () => {
+    activity.record({kind: 'action', id: 'selectTapResult'});
+    void showTapResult();
+  });
   $('inspectTapReplays').addEventListener('click', inspectTapReplays);
   $('tapSuggestArea').addEventListener('click', () => {
     if (tapLab.busy || !tapLab.results.length) return;
@@ -2480,8 +2635,9 @@
     renderTapAreaDiagrams();
   });
   $('stabilityRepeatCount').addEventListener('change', renderStability);
+
   function showWorkspaceView(view) {
-    const nextMouseLab = view === 'mouse';
+    const nextMouseLab = view === 'mouse' || (view === 'settings' && mouseLab);
     if (nextMouseLab !== mouseLab && (comparing || importingManualReplays)) return;
     if (nextMouseLab !== mouseLab) {
       mouseLab = nextMouseLab;
@@ -2511,23 +2667,27 @@
     $('viewAreaRecommendation').textContent = `View ${replaySetupName()} recommendation`;
     updateBatchControls();
     $('importView').classList.toggle('hidden', view !== 'imports');
+    activity.record({kind: 'navigation', id: view});
+    if (view === 'settings') activity.refresh();
+    aimStraightness.setVisible(view === 'straightness');
+    aimDiagnostics.setVisible(view === 'diagnostics');
     $('stabilityView').classList.toggle('hidden', view !== 'stability');
     $('tapFlowView').classList.toggle('hidden', view !== 'tap-flow');
     if (view === 'tap-flow') {
       updateTapControls();
-      if (!tapLab.loaded || tapLab.scanning) void loadTapReplays();
+      if (!replayFeeds.tap.pending && !tapLab.loaded) void loadTapReplays();
     }
     if (view === 'stability') renderStability();
     $('areaView').classList.toggle('hidden', view !== 'areas');
     $('settingsView').classList.toggle('hidden', view !== 'settings');
-    const navigation = {replays:'replayNav',mouse:'mouseNav',imports:'importNav',stability:'stabilityNav',areas:'areasNav',settings:'settingsNav'};
+    const navigation = {replays:'replayNav',mouse:'mouseNav',imports:'importNav',straightness:'straightnessNav',diagnostics:'diagnosticsNav',stability:'stabilityNav',areas:'areasNav',settings:'settingsNav'};
     for (const [name,id] of Object.entries(navigation)) {
       const button = $(id);
       button.classList.toggle('active', view === name);
       if (view === name) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     }
-    $('activePageName').textContent = ({replays:'Replay Lab Tablet',mouse:'Replay Lab Mouse',imports:'Import replays',stability:'Aim stability',areas:'Tablet areas',settings:'Settings'})[view] || 'Replay lab';
+    $('activePageName').textContent = ({replays:'Replay Lab Tablet',mouse:'Replay Lab Mouse',imports:'Import replays',straightness:'Aim Straightness',diagnostics:'Aim Diagnostics',stability:'Aim stability',areas:'Tablet areas',settings:'Settings'})[view] || 'Replay lab';
     if (view === 'areas') $('areaEditorSlot').append(areaEditor);
     else if (view === 'tap-flow') $('tapAreaEditorSlot').append(areaEditor);
     else areaEditorHome.after(areaEditor);
@@ -2541,6 +2701,15 @@
   $('replayNav').addEventListener('click', () => showWorkspaceView('replays'));
   $('mouseNav').addEventListener('click', () => showWorkspaceView('mouse'));
   $('importNav').addEventListener('click', () => showWorkspaceView('imports'));
+  for (const id of ['sessionEvidenceSettings', 'importEvidenceSettings']) {
+    $(id).addEventListener('click', () => {
+      showWorkspaceView('settings');
+      $('comparisonSettingsTitle').focus();
+      $('comparisonSettingsTitle').scrollIntoView({block: 'start'});
+    });
+  }
+  $('diagnosticsNav').addEventListener('click', () => showWorkspaceView('diagnostics'));
+  $('straightnessNav').addEventListener('click', () => showWorkspaceView('straightness'));
   $('stabilityNav').addEventListener('click', () => showWorkspaceView('stability'));
   $('areasNav').addEventListener('click', () => showWorkspaceView('areas'));
   $('settingsNav').addEventListener('click', () => showWorkspaceView('settings'));
@@ -2564,6 +2733,7 @@
   updateMapStyleSetting();
   $('mapStyleToggle').addEventListener('click', () => {
     mapStyleEnabled = !mapStyleEnabled;
+    activity.record({kind: 'setting', id: 'mapStyleToggle', value: Number(mapStyleEnabled)});
     try { localStorage.setItem(mapStyleSettingKey, String(mapStyleEnabled)); } catch { /* Setting still applies for this session. */ }
     updateMapStyleSetting();
     if (mapStyleEnabled && state.analysis) void refreshCurrentMapStyle();
@@ -2575,8 +2745,13 @@
   });
   $('selectAimMaps').addEventListener('click', selectAimMaps);
   for (const id of comparisonSettingIds) $(id).addEventListener('change', saveComparisonSettings);
-  $('checkStrictness').addEventListener('input', applyStrictnessPreset);
-  $('checkStrictness').addEventListener('change', saveComparisonSettings);
+  for (const id of ['checkStrictness', 'areaStrictness']) {
+    $(id).addEventListener('input', event => {
+      $('checkStrictness').value = event.currentTarget.value;
+      applyStrictnessPreset();
+    });
+    $(id).addEventListener('change', saveComparisonSettings);
+  }
   $('useMeasuredResize').addEventListener('change', saveComparisonSettings);
   $('resetComparisonSettings').addEventListener('click', () => {
     $('checkStrictness').value = '3';
@@ -2613,6 +2788,7 @@
     updateAreaRatio();
     const connected = await loadStatus();
     if (!connected) scheduleReconnect();
+    void checkReplayRevision();
     if (connected) await Promise.all([loadReplays(), loadAreas(), loadHistory()]);
   })();
 })();

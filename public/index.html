@@ -22,6 +22,8 @@
         <button class="nav-item active" id="replayNav" type="button" aria-current="page"><span class="nav-icon">◉</span>Replay Lab Tablet<span class="nav-pip"></span></button>
         <button class="nav-item" id="mouseNav" type="button"><span class="nav-icon">◉</span>Replay Lab Mouse<span class="nav-pip"></span></button>
         <button class="nav-item" id="importNav" type="button"><span class="nav-icon">⇧</span>Import replays</button>
+        <button class="nav-item" id="diagnosticsNav" type="button"><span class="nav-icon" aria-hidden="true">&#x25CE;</span>Aim Diagnostics</button>
+        <button class="nav-item" id="straightnessNav" type="button"><span class="nav-icon" aria-hidden="true">&#x27F6;</span>Aim Straightness</button>
         <button class="nav-item" id="stabilityNav" type="button"><span class="nav-icon">⌁</span>Aim stability</button>
         <button class="nav-item" id="areasNav" type="button"><span class="nav-icon">⌗</span>Tablet areas</button>
         <button class="nav-item" id="settingsNav" type="button"><span class="nav-icon">⚙</span>Settings</button>
@@ -59,6 +61,18 @@
             <label><input id="showStable" type="checkbox" checked> Show stable</label>
             <label><input id="showLazer" type="checkbox" checked> Show lazer</label>
           </div>
+        </section>
+
+        <section id="folderSetup" class="panel settings-panel folder-setup hidden" aria-labelledby="folderSetupTitle">
+          <h2 id="folderSetupTitle">First, locate your osu! folder</h2>
+          <p>Choose your game folder to find local beatmaps and replays. You can also use Import to select replay files manually.</p>
+          <p>For stable, choose the folder containing <code>Songs</code>. For lazer, choose the data folder containing <code>files</code>, usually <code>%APPDATA%\osu</code>.</p>
+          <div class="settings-actions">
+            <button type="button" class="path-action" id="setupStableFolder">Choose osu!stable folder</button>
+            <button type="button" class="path-action" id="setupLazerFolder">Choose osu!lazer folder</button>
+            <button type="button" class="path-action" id="setupDetectFolders">Retry auto-detection</button>
+          </div>
+          <p id="setupFolderFeedback" class="folder-feedback" role="status"></p>
         </section>
 
         <section class="overview-strip" aria-label="Library overview">
@@ -169,6 +183,7 @@
                 </section>
                 <div class="result-details">
                   <div class="result-detail-head"><div><strong>Cursor landing signature</strong><span id="aimDetailSub">Each dot is the measured cursor stop relative to its target.</span></div><span class="sample-count" id="sampleCount">0 trajectories</span></div>
+                  <p id="incomingSummary" class="map-aim-footnote"></p>
                   <div class="signature-view">
                     <div class="signature-plot" role="img" aria-label="Measured cursor stop position relative to each target circle. One ring equals one circle radius."><svg viewBox="0 0 220 140" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><path class="plot-crosshair" d="M0 70H220 M110 0V140"></path><circle class="plot-radius" cx="110" cy="70" r="40"></circle><g id="plotPoints"></g><circle cx="110" cy="70" r="1.5" fill="#fff"></circle></svg></div>
                     <div class="signature-legend"><span><i class="legend-dot dot-over"></i> Overshoot</span><span><i class="legend-dot dot-under"></i> Undershoot</span><span><i class="legend-dot dot-lateral-miss"></i> Side-offset miss (over/under still applies)</span><span><i class="legend-dot dot-centered"></i> Centered</span><span><i class="legend-dot dot-uncertain"></i> Uncertain (not plotted)</span><small id="plotNote"></small></div>
@@ -195,7 +210,7 @@
             </section>
 
             <section class="panel suggestion-panel" id="suggestionPanel">
-              <div class="suggestion-icon">✦</div><div class="suggestion-copy"><span class="section-kicker" id="setupExperimentLabel">AREA EXPERIMENT</span><strong id="suggestionTitle">Your next area test is taking shape</strong><span id="suggestionText">Analyze a few plays with this area, then compare against another setup.</span></div><span class="suggestion-arrow">↗</span>
+              <div class="suggestion-icon">✦</div><div class="suggestion-copy"><span class="section-kicker" id="setupExperimentLabel">AREA EXPERIMENT</span><strong id="suggestionTitle">Your next area test is taking shape</strong><span id="suggestionText">Analyze a few plays with this area, then compare against another setup.</span><button type="button" class="subtle-button evidence-shortcut hidden" id="sessionEvidenceSettings">Open comparison settings</button></div><span class="suggestion-arrow">↗</span>
             </section>
             <section class="panel history-panel">
               <div class="history-heading"><div><div class="section-kicker">RECENT SESSIONS</div><h2 id="setupNotebookTitle">Area notebook</h2></div><span id="historyCount" class="count-pill">0</span></div>
@@ -235,6 +250,7 @@
               <div class="import-recommendation-controls"><label for="importPlayerSelect">PLAYER</label><select id="importPlayerSelect" disabled><option value="">Inspect imported plays first</option></select><button type="button" class="delete-profile-button" id="deleteImportProfile" disabled>Delete player profile</button></div>
               <p id="importRecommendationStatus" class="import-status" role="status" aria-live="polite">Recommendations use only imported replays and stay separate for each detected player.</p>
               <div id="importRecommendationResult" class="import-recommendation-result" aria-live="polite"></div>
+              <button type="button" class="subtle-button evidence-shortcut hidden" id="importEvidenceSettings">Open comparison settings</button>
             </section>
             <div class="import-file-list" id="importFileList" aria-live="polite">
               <div class="empty-state"><strong>No files selected</strong><small>Use “Choose .osr files” to add replays to this queue.</small></div>
@@ -252,13 +268,66 @@
               <p id="tabletAreaChange"></p>
               <p id="areaSuggestionDetails" aria-live="polite">Inspect replays to get a suggestion.</p>
               <p id="areaEvidenceCount"></p>
-              <p id="areaEvidenceNote">Suggestions use plays inspected in this session and the area entered for them. Change suggestion rules in Settings.</p>
+              <p id="areaEvidenceNote">Suggestions use plays inspected in this session and the area entered for them.</p>
               <button type="button" class="suggest-area-button" id="suggestFromHistory">Suggest area from this session</button>
               <p id="areaSuggestionStatus" role="status"></p>
             </article>
           </div>
+          <section class="panel settings-panel area-evidence" aria-labelledby="areaEvidenceTitle">
+            <h2 id="areaEvidenceTitle">How much evidence is enough?</h2>
+            <label class="comparison-strictness" for="areaStrictness">
+              <span><strong>More suggestions</strong><output id="areaStrictnessLabel">Balanced</output><strong>More certain</strong></span>
+              <input id="areaStrictness" type="range" min="1" max="5" step="1" value="3" aria-label="Suggestion strictness">
+            </label>
+          </section>
           <div id="areaEditorSlot"></div>
         </section>
+
+        <section id="diagnosticsView" class="hidden" aria-labelledby="diagnosticsTitle">
+          <header class="page-heading"><h1 id="diagnosticsTitle" tabindex="-1">Aim <span>Diagnostics</span></h1></header>
+          <p id="diagnosticsStatus" class="straightness-status" role="status"></p>
+          <div id="diagnosticsResults" class="diagnostics-grid"></div>
+          <p class="straightness-scope">Retained replay traces are a selected sample. Rates describe detected cursor stops relative to the target circle. Differences can reflect the maps, patterns, or setups in this sample.</p>
+          <aside class="panel diagnostics-card">
+            <h2>Reading practice</h2>
+            <p>Try a slower pass on a dense pattern. Find the next circle before moving, then repeat at normal speed and note where the pattern becomes hard to follow.</p>
+            <p><strong>&ldquo;Aim is 90% reading&rdquo;</strong> is a player saying. The percentage is motivational. Cursor traces alone cannot assess reading.</p>
+          </aside>
+        </section>
+
+        <section id="straightnessView" class="hidden" aria-labelledby="straightnessTitle">
+          <header class="page-heading">
+            <div>
+              <h1 id="straightnessTitle" tabindex="-1">Aim <span>Straightness</span></h1>
+              <p class="subtitle">See how your cursor travels between stops in retained replay traces.</p>
+            </div>
+          </header>
+          <p id="straightnessStatus" class="straightness-status" role="status"></p>
+          <div id="straightnessResults" class="hidden">
+            <dl class="straightness-metrics">
+              <div class="panel"><dt>Typical bend</dt><dd id="straightnessBend"></dd><small>Median peak sideways deviation &#247; direct distance</small></div>
+              <div class="panel"><dt>Path efficiency</dt><dd id="straightnessEfficiency"></dd><small>Median direct distance &#247; distance traveled</small></div>
+              <div class="panel"><dt>Usable legs</dt><dd id="straightnessLegs"></dd><small id="straightnessCounts"></small></div>
+            </dl>
+            <article class="panel straightness-panel">
+              <header>
+                <div><h2>Aligned cursor paths</h2><p id="straightnessOverlayCount"></p></div>
+                <label for="straightnessExample">Explore a leg
+                  <select id="straightnessExample"></select>
+                </label>
+              </header>
+              <svg id="straightnessPlot" role="img" aria-label="Recorded paths aligned to a common straight reference"></svg>
+              <div class="straightness-legend">
+                <span class="straightness-key-reference">Straight reference</span>
+                <span class="straightness-key-band">Typical peak bend on either side</span>
+                <span class="straightness-key-example">Selected path and peak deviation</span>
+              </div>
+              <p id="straightnessDetail" aria-live="polite"></p>
+            </article>
+          </div>
+          <p class="straightness-scope">Includes queued and labeled traces retained on this device. Each path is split at the detected stop. Each leg runs from its recorded start to its recorded end and is rotated and scaled to its own straight line. Short, sparse, and interrupted legs are excluded.</p>
+        </section>
+
         <section id="stabilityView" class="hidden" aria-labelledby="stabilityTitle">
           <h1 id="stabilityTitle">Aim <span>stability</span></h1>
           <p id="stabilityStatus" role="status"></p>
@@ -272,15 +341,16 @@
             <div><div class="eyebrow"><span class="eyebrow-line"></span> APP PREFERENCES</div><h1 id="settingsTitle">Settings</h1><p class="subtitle">Set up the app once. Your replay and area tools use these preferences.</p></div>
           </section>
           <div class="settings-grid">
-            <section class="panel settings-panel" aria-labelledby="folderSettingsTitle">
+            <section class="panel settings-panel folder-settings" aria-labelledby="folderSettingsTitle">
               <div class="section-kicker">OSU! CLIENTS</div><h2 id="folderSettingsTitle">Game folders</h2>
-              <p>The app checks these folders for beatmaps and replays. Most installs are detected automatically.</p>
+              <p>For stable, choose the folder containing <code>Songs</code>. For lazer, choose the data folder containing <code>files</code>, usually <code>%APPDATA%\osu</code>.</p>
               <div class="settings-folder-status"><strong id="clientFolderLabel">BOTH CLIENTS</strong><span id="folderState">Detecting folders</span></div>
               <div class="settings-actions">
-                <button type="button" class="path-action hidden" id="pathButton">Set selected client folder</button>
                 <button type="button" class="path-action" id="stablePathButton">Set osu!stable folder</button>
                 <button type="button" class="path-action" id="lazerPathButton">Set osu!lazer folder</button>
+                <button type="button" class="path-action" id="detectFoldersButton">Retry auto-detection</button>
               </div>
+              <p id="settingsFolderFeedback" class="folder-feedback" role="status"></p>
             </section>
             <section class="panel settings-panel credits-panel" aria-labelledby="creditsTitle">
               <h2 id="creditsTitle">Credits</h2>
@@ -303,9 +373,19 @@
               <p>Show the supplied script’s map-style percentages beside replay results. This describes the map, not your aim skill.</p>
               <div class="settings-actions"><span id="mapStyleSettingStatus" role="status">Off</span><button type="button" class="subtle-button" id="mapStyleToggle" aria-pressed="false">Enable</button></div>
             </section>
+            <section class="panel settings-panel activity-panel" aria-labelledby="activityTitle">
+              <h2 id="activityTitle">Local activity history</h2>
+              <p>WhiteCat keeps recent app actions, replay totals, and sampled cursor transitions on this computer. Your labels and the measured stop positions are shown together below.</p>
+              <div class="settings-actions">
+                <button type="button" class="subtle-button" id="activityToggle" disabled>Pause recording</button>
+                <button type="button" class="subtle-button" id="activityClear" disabled>Clear activity history</button>
+              </div>
+              <p id="activityStatus" role="status">Activity history is available in the desktop app.</p>
+              <div id="activitySummary"></div>
+            </section>
             <section class="panel settings-panel settings-comparison" aria-labelledby="comparisonSettingsTitle">
-              <div class="section-kicker">AREA SUGGESTIONS</div><h2 id="comparisonSettingsTitle">How much evidence is enough?</h2>
-              <p>Choose whether suggestions need fewer replays or stronger agreement. These rules apply to local and imported replays.</p>
+              <div class="section-kicker">AREA SUGGESTIONS</div><h2 id="comparisonSettingsTitle" tabindex="-1">How much evidence is enough?</h2>
+              <p>Choose whether suggestions need fewer replays or stronger agreement. Lower thresholds can produce suggestions with lower confidence. These rules apply to local and imported replays.</p>
               <label class="comparison-strictness" for="checkStrictness">
                 <span><strong>More suggestions</strong><output id="checkStrictnessLabel">Balanced</output><strong>More certain</strong></span>
                 <input id="checkStrictness" type="range" min="1" max="5" step="1" value="3" aria-label="Suggestion strictness">
@@ -394,6 +474,9 @@
     </main>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/activity.js" defer></script>
+  <script src="/straightness.js" defer></script>
+  <script src="/diagnostics.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>

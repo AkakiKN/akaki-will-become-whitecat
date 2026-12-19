@@ -79,9 +79,11 @@ async fn run_analysis(
             "Choose a valid tablet area first.",
         ));
     }
+    let review_ticket = crate::activity::review_ticket(&state.app);
     let roots = state.detected_roots.read().await.clone();
     let prefer_lazer = client == "osu!lazer";
-    let (replay, beatmap, analysis, legacy_area, mapfile, beatmap_client, file_hash) =
+    let app = state.app.clone();
+    let (replay, beatmap, analysis, legacy_area, mapfile, beatmap_client, file_hash, review) =
         tokio::task::spawn_blocking(move || {
             let replay = parser::parse_replay(&bytes)
                 .map_err(|e| error(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;
@@ -136,6 +138,9 @@ async fn run_analysis(
                 .map_err(|e| error(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;
             let legacy_area = tap_only.then(|| crate::legacy_area::calculate(&replay, &beatmap));
             let file_hash = hex::encode(Sha256::digest(&bytes));
+            let review = review_ticket.map(|ticket| {
+                crate::activity::queue_review(&app, ticket, &file_hash, &replay, &beatmap, &analysis)
+            });
             Ok::<_, (StatusCode, Json<Value>)>((
                 replay,
                 beatmap,
@@ -144,6 +149,7 @@ async fn run_analysis(
                 mapfile,
                 beatmap_client,
                 file_hash,
+                review,
             ))
         })
         .await
@@ -168,7 +174,7 @@ async fn run_analysis(
     };
     let duplicate = duplicate_id.is_some();
     let id = duplicate_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let record = json!({"id":id,"origin":if import{"import"}else{"local"},"createdAt":chrono::Utc::now().to_rfc3339(),"client":client,"playerName":if replay.player_name.is_empty(){"Unknown player"}else{&replay.player_name},"replayName":name,"mapHash":replay.beatmap_hash,"title":beatmap.title,"artist":beatmap.artist,"difficulty":beatmap.difficulty_name,"mode":replay.mode,"modMask":replay.mods,"modKey":format!("legacy:{}",replay.mods),"area":area,"areaKey":area_key,"trajectorySamples":analysis.summary.trajectory_samples,"trajectoryCandidates":analysis.summary.trajectory_candidates,"trajectoryCoverage":analysis.summary.trajectory_coverage,"overshoots":analysis.summary.overshoots,"undershoots":analysis.summary.undershoots,"lateralMisses":analysis.summary.lateral_misses,"areaAimErrorRadii":analysis.summary.area_aim_error_radii,"medianSignedLandingErrorRadii":analysis.summary.median_signed_landing_error_radii,"medianAreaScaleFactor":analysis.summary.median_area_scale_factor,"meanSignedCrossTrackScreenYDownRadii":analysis.summary.mean_signed_cross_track_screen_y_down_radii,"analyzerRevision":8,"replayFileHash":file_hash});
+    let record = json!({"id":id,"origin":if import{"import"}else{"local"},"createdAt":chrono::Utc::now().to_rfc3339(),"client":client,"playerName":if replay.player_name.is_empty(){"Unknown player"}else{&replay.player_name},"replayName":name,"mapHash":replay.beatmap_hash,"title":beatmap.title,"artist":beatmap.artist,"difficulty":beatmap.difficulty_name,"mode":replay.mode,"modMask":replay.mods,"modKey":format!("legacy:{}",replay.mods),"area":area,"areaKey":area_key,"trajectorySamples":analysis.summary.trajectory_samples,"trajectoryCandidates":analysis.summary.trajectory_candidates,"trajectoryCoverage":analysis.summary.trajectory_coverage,"overshoots":analysis.summary.overshoots,"undershoots":analysis.summary.undershoots,"lateralMisses":analysis.summary.lateral_misses,"areaAimErrorRadii":analysis.summary.area_aim_error_radii,"medianSignedLandingErrorRadii":analysis.summary.median_signed_landing_error_radii,"medianAreaScaleFactor":analysis.summary.median_area_scale_factor,"meanSignedCrossTrackScreenYDownRadii":analysis.summary.mean_signed_cross_track_screen_y_down_radii,"recommendationMetrics":analysis.summary.recommendation_metrics,"analyzerRevision":crate::recommendation::ANALYZER_REVISION,"replayFileHash":file_hash});
     let mut area_updated = false;
     if !view_only && !tap_only {
         let mut cfg = state.settings.write().await;
@@ -187,6 +193,14 @@ async fn run_analysis(
             .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     }
     let mut result = json!({"summary":analysis.summary,"replay":{"name":name,"playerName":replay.player_name,"client":client,"beatmapHash":replay.beatmap_hash,"mods":replay.mods},"beatmap":{"path":mapfile.path,"client":beatmap_client,"title":beatmap.title,"artist":beatmap.artist,"difficulty":beatmap.difficulty_name,"mode":beatmap.mode},"history":{"id":id,"area":area,"recorded":!view_only && !tap_only,"duplicate":duplicate,"reinspected":duplicate && !view_only && !tap_only,"areaUpdated":area_updated}});
+    match review {
+        Some(Ok(Some((count, pending)))) => {
+            result["reviewQueued"] = json!(count);
+            result["reviewPending"] = json!(pending);
+        }
+        Some(Err(_)) => result["reviewUnavailable"] = json!(true),
+        _ => {}
+    }
     if tap_only {
         result["tapOnly"] = json!(true);
         result["clickAim"] = json!(analysis.tap_aim);

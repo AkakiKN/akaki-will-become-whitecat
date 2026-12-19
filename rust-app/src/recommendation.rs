@@ -1,3 +1,5 @@
+pub const ANALYZER_REVISION: u64 = 9;
+
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -78,14 +80,15 @@ pub fn make_recommendation_with_settings(history: &[Value], settings: Recommenda
     let eligible: Vec<&Value> = history
         .iter()
         .filter(|r| {
-            r["mode"].as_i64().unwrap_or(0) == 0
+            r["analyzerRevision"].as_u64() == Some(ANALYZER_REVISION)
+                && r["mode"].as_i64().unwrap_or(0) == 0
                 && r["area"].is_object()
                 && !r["areaKey"].as_str().unwrap_or("").is_empty()
-                && num(r, "trajectorySamples") >= settings.min_samples_per_play as f64
-                && num(r, "trajectoryCoverage") >= settings.min_coverage
-                && num(r, "overshoots").is_finite()
-                && num(r, "undershoots").is_finite()
-                && (!settings.use_measured_resize || num(r, "medianAreaScaleFactor").is_finite())
+                && num(&r["recommendationMetrics"], "samples") >= settings.min_samples_per_play as f64
+                && num(&r["recommendationMetrics"], "coverage") >= settings.min_coverage
+                && num(&r["recommendationMetrics"], "overshoots").is_finite()
+                && num(&r["recommendationMetrics"], "undershoots").is_finite()
+                && (!settings.use_measured_resize || num(&r["recommendationMetrics"], "medianAreaScaleFactor").is_finite())
                 && client_group(r).is_some()
         })
         .collect();
@@ -112,18 +115,18 @@ pub fn make_recommendation_with_settings(history: &[Value], settings: Recommenda
             .iter()
             .copied()
             .filter(|r| {
-                num(r, "overshoots") + num(r, "undershoots") >= settings.min_stops_per_play as f64
-                    && num(r, "medianSignedLandingErrorRadii").is_finite()
+                num(&r["recommendationMetrics"], "overshoots") + num(&r["recommendationMetrics"], "undershoots") >= settings.min_stops_per_play as f64
+                    && num(&r["recommendationMetrics"], "medianSignedLandingErrorRadii").is_finite()
             })
             .collect();
         let stops: usize = plays
             .iter()
-            .map(|r| (num(r, "overshoots") + num(r, "undershoots")) as usize)
+            .map(|r| (num(&r["recommendationMetrics"], "overshoots") + num(&r["recommendationMetrics"], "undershoots")) as usize)
             .sum();
         let Some(over_share) = median(
             plays
                 .iter()
-                .map(|r| num(r, "overshoots") / (num(r, "overshoots") + num(r, "undershoots")))
+                .map(|r| num(&r["recommendationMetrics"], "overshoots") / (num(&r["recommendationMetrics"], "overshoots") + num(&r["recommendationMetrics"], "undershoots")))
                 .collect(),
         ) else {
             continue;
@@ -134,7 +137,7 @@ pub fn make_recommendation_with_settings(history: &[Value], settings: Recommenda
         }
         let over = over_share > 0.5;
         if settings.use_measured_resize {
-            let Some(area_scale) = median(plays.iter().map(|r| num(r, "medianAreaScaleFactor")).collect()) else {
+            let Some(area_scale) = median(plays.iter().map(|r| num(&r["recommendationMetrics"], "medianAreaScaleFactor")).collect()) else {
                 continue;
             };
             if (over && area_scale <= 1.0) || (!over && area_scale >= 1.0) {
@@ -146,9 +149,9 @@ pub fn make_recommendation_with_settings(history: &[Value], settings: Recommenda
             .iter()
             .filter(|r| {
                 if over {
-                    num(r, "overshoots") > num(r, "undershoots")
+                    num(&r["recommendationMetrics"], "overshoots") > num(&r["recommendationMetrics"], "undershoots")
                 } else {
-                    num(r, "undershoots") > num(r, "overshoots")
+                    num(&r["recommendationMetrics"], "undershoots") > num(&r["recommendationMetrics"], "overshoots")
                 }
             })
             .count();
@@ -172,20 +175,20 @@ pub fn make_recommendation_with_settings(history: &[Value], settings: Recommenda
         .iter()
         .copied()
         .filter(|r| {
-            let stops = num(r, "overshoots") + num(r, "undershoots");
-            stops >= settings.min_stops_per_play as f64 && num(r, "medianSignedLandingErrorRadii").is_finite()
+            let stops = num(&r["recommendationMetrics"], "overshoots") + num(&r["recommendationMetrics"], "undershoots");
+            stops >= settings.min_stops_per_play as f64 && num(&r["recommendationMetrics"], "medianSignedLandingErrorRadii").is_finite()
         })
         .collect();
     let directional_stops: usize = directional
         .iter()
-        .map(|r| (num(r, "overshoots") + num(r, "undershoots")) as usize)
+        .map(|r| (num(&r["recommendationMetrics"], "overshoots") + num(&r["recommendationMetrics"], "undershoots")) as usize)
         .sum();
     let needs_reinspection = history
         .iter()
         .filter(|r| {
             r["area"].is_object()
-                && (!num(r, "trajectorySamples").is_finite()
-                    || (settings.use_measured_resize && r.get("medianAreaScaleFactor").is_none()))
+                && (r["analyzerRevision"].as_u64() != Some(ANALYZER_REVISION)
+                    || !r["recommendationMetrics"].is_object())
         })
         .count();
     let (near_stops, near_plays, near_over, near_share, near_agreement) = strongest_near
@@ -209,7 +212,7 @@ pub fn make_recommendation_with_settings(history: &[Value], settings: Recommenda
     };
     let area = &rows[0]["area"];
     let raw_adjustment = if settings.use_measured_resize {
-        let Some(measured_factor) = median(rows.iter().map(|r| num(r, "medianAreaScaleFactor")).collect()) else {
+        let Some(measured_factor) = median(rows.iter().map(|r| num(&r["recommendationMetrics"], "medianAreaScaleFactor")).collect()) else {
             return json!({"status":"insufficient-evidence","message":"Reinspect these plays to measure how far the cursor traveled before each stop.","evidence":evidence,"stats":[]});
         };
         if (over && measured_factor <= 1.0) || (!over && measured_factor >= 1.0) {
@@ -267,9 +270,10 @@ mod tests {
         (0..count).map(|_| json!({
             "origin":"local", "mode":0, "client":"stable", "playerName":"Player",
             "area":{"width":55.3,"height":31.106249}, "areaKey":"55.3x31.106249",
-            "trajectorySamples":100, "trajectoryCoverage":0.8,
+            "analyzerRevision":ANALYZER_REVISION,
+            "recommendationMetrics":{"samples":100, "coverage":0.8,
             "overshoots":10, "undershoots":0, "medianSignedLandingErrorRadii":0.4,
-            "medianAreaScaleFactor":1.04
+            "medianAreaScaleFactor":1.04}
         })).collect()
     }
 
@@ -290,9 +294,23 @@ mod tests {
         }
         let settings = RecommendationSettings::from_value(&json!({"minPlays":2,"minTotalStops":20,"useMeasuredResize":false}));
         assert_eq!(make_recommendation_with_settings(&rows, settings)["adjustmentPercent"], 5.0);
-        rows[0]["undershoots"] = json!(10);
-        rows[1]["undershoots"] = json!(10);
+        rows[0]["recommendationMetrics"]["undershoots"] = json!(10);
+        rows[1]["recommendationMetrics"]["undershoots"] = json!(10);
         assert_eq!(make_recommendation_with_settings(&rows, settings)["status"], "insufficient-evidence");
+    }
+
+    #[test]
+    fn older_records_and_raw_direction_counts_cannot_influence_recommendations() {
+        let mut rows = overaim_plays(3);
+        for row in &mut rows {
+            row["overshoots"] = json!(500);
+            row["medianAreaScaleFactor"] = json!(1.30);
+        }
+        let adjustment = make_recommendation(&rows)["adjustmentPercent"].as_f64().unwrap();
+        assert!((adjustment - 4.0).abs() < 1e-8);
+        rows[0]["analyzerRevision"] = json!(ANALYZER_REVISION - 1);
+        assert_eq!(make_recommendation(&rows)["status"], "insufficient-evidence");
+        assert_eq!(make_recommendation(&rows)["evidence"]["needsReinspection"], 1);
     }
 
     #[test]

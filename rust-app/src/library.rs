@@ -43,60 +43,143 @@ pub struct BeatmapMetadata {
 }
 
 #[derive(Default)]
-struct LazerReplayCache {
+struct ReplayScan {
     files: Vec<ReplayFile>,
     scanning: bool,
-    scanned_from_ms: Option<i64>,
+    completed: bool,
+    watcher: Option<notify::RecommendedWatcher>,
+    pending: Arc<Mutex<std::collections::HashMap<PathBuf, bool>>>,
 }
-static REPLAY_SCAN_CACHE: OnceLock<
-    Arc<Mutex<std::collections::HashMap<PathBuf, LazerReplayCache>>>,
-> = OnceLock::new();
+static REPLAY_SCAN_CACHE: OnceLock<Mutex<std::collections::HashMap<PathBuf, ReplayScan>>> =
+    OnceLock::new();
+static REPLAY_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-fn scan_lazer_replays(root: &Path, since_ms: i64) -> Vec<ReplayFile> {
-    let mut out = Vec::new();
-    for entry in WalkDir::new(root.join("files"))
-        .follow_links(false)
-        .max_depth(3)
-        .into_iter()
-        .filter_map(std::result::Result::ok)
-    {
-        if !entry.file_type().is_file() {
-            continue;
+fn publish_replay_change() {
+    REPLAY_REVISION.fetch_add(1, std::sync::atomic::Ordering::Release);
+}
+
+pub fn replay_revision() -> u64 {
+    REPLAY_REVISION.load(std::sync::atomic::Ordering::Acquire)
+}
+
+fn replay_directory(root: &Path, path: &Path) -> bool {
+    ["Replays", "Data/r", "exports", "files"].iter().any(|dir| {
+        let dir = root.join(dir);
+        path.starts_with(&dir) || dir.starts_with(path)
+    })
+}
+
+fn watch_replays(root: &Path, pending: Arc<Mutex<std::collections::HashMap<PathBuf, bool>>>) -> Option<notify::RecommendedWatcher> {
+    use notify::{Event, EventKind, RecursiveMode, Watcher};
+    let watched_root = root.to_path_buf();
+    let mut watcher = notify::recommended_watcher(move |result: notify::Result<Event>| {
+        let Ok(event) = result else { return };
+        if matches!(event.kind, EventKind::Access(_)) {
+            return;
         }
-        let name = entry.file_name().to_string_lossy();
+        if let Ok(mut pending) = pending.lock() {
+            let may_contain_new_files = matches!(event.kind,
+                EventKind::Create(_) | EventKind::Modify(notify::event::ModifyKind::Name(_)));
+            for path in event.paths.into_iter().filter(|path| replay_directory(&watched_root, path)) {
+                *pending.entry(path).or_default() |= may_contain_new_files;
+            }
+        }
+    }).ok()?;
+    watcher.watch(root, RecursiveMode::Recursive).ok()?;
+    Some(watcher)
+}
+
+fn discovered_replay(root: &Path, path: &Path) -> Option<ReplayFile> {
+    let relative = path.strip_prefix(root).ok()?;
+    let is_blob = relative.starts_with("files");
+    if is_blob {
+        let name = path.file_name()?.to_str()?;
         if name.len() != 64 || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
-            continue;
+            return None;
         }
-        let Ok(meta) = entry.metadata() else { continue };
-        let modified: DateTime<Utc> = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH).into();
-        if modified.timestamp_millis() < since_ms {
-            continue;
-        }
-        let Ok(file) = fs::File::open(entry.path()) else {
-            continue;
-        };
-        let mut header = Vec::with_capacity(4096);
+    } else if !["Replays", "Data/r", "exports"].iter().any(|dir| relative.starts_with(dir))
+        || !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("osr"))
+    {
+        return None;
+    }
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    if is_blob {
         use std::io::Read;
-        if file.take(64 * 1024).read_to_end(&mut header).is_err() {
-            continue;
-        }
-        if crate::parser::parse_replay_header(&header).is_ok_and(|h| {
-            let valid_version = (20_070_101..=20_991_231).contains(&h.client_version)
-                || (30_000_000..=30_000_999).contains(&h.client_version);
-            h.mode <= 3
-                && valid_version
-                && h.beatmap_hash.len() == 32
-                && h.beatmap_hash.bytes().all(|b| b.is_ascii_hexdigit())
-        }) {
-            out.push(ReplayFile {
-                path: entry.path().to_path_buf(),
-                modified,
-                size: meta.len(),
-            });
+        let mut bytes = Vec::with_capacity(512);
+        let mut input = fs::File::open(path).ok()?;
+        input.by_ref().take(512).read_to_end(&mut bytes).ok()?;
+        let header = crate::parser::parse_replay_header(&bytes).or_else(|_| {
+            input.take(65536 - 512).read_to_end(&mut bytes)?;
+            crate::parser::parse_replay_header(&bytes)
+        }).ok()?;
+        let version = header.client_version;
+        if header.mode > 3
+            || !((20_070_101..=20_991_231).contains(&version) || (30_000_000..=30_000_999).contains(&version))
+            || header.beatmap_hash.len() != 32
+            || !header.beatmap_hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return None;
         }
     }
-    out.sort_by(|a, b| b.modified.cmp(&a.modified));
-    out
+    Some(ReplayFile {
+        path: path.to_path_buf(),
+        modified: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH).into(),
+        size: meta.len(),
+    })
+}
+
+fn sort_replay_files(files: &mut [ReplayFile]) {
+    files.sort_unstable_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.path.cmp(&b.path)));
+}
+
+fn scan_replay_directory<'a>(root: &'a Path, dir: &Path, depth: usize) -> impl Iterator<Item = ReplayFile> + 'a {
+    WalkDir::new(dir).follow_links(false).max_depth(depth).into_iter()
+        .filter_map(std::result::Result::ok)
+        .filter_map(move |entry| discovered_replay(root, entry.path()))
+}
+
+// Serialize applying filesystem events with publishing scan snapshots. Events
+// received during discovery stay queued until the initial snapshot is ready.
+pub fn refresh_changed_replays() -> u64 {
+    if let Some(cache) = REPLAY_SCAN_CACHE.get() {
+        if let Ok(mut scans) = cache.lock() {
+            for (root, scan) in scans.iter_mut().filter(|(_, scan)| !scan.scanning) {
+                let paths = std::mem::take(&mut *scan.pending.lock().unwrap());
+                let mut changed = false;
+                for (path, may_contain_new_files) in paths {
+                    if path.is_dir() {
+                        if may_contain_new_files && path != *root {
+                            let files: Vec<_> = scan_replay_directory(root, &path, 6).collect();
+                            let before = scan.files.len();
+                            scan.files.retain(|row| !row.path.starts_with(&path));
+                            changed |= before != scan.files.len() || !files.is_empty();
+                            scan.files.extend(files);
+                        }
+                        continue;
+                    }
+                    let file = discovered_replay(root, &path);
+                    let old = scan.files.iter().find(|row| row.path == path);
+                    if let (Some(old), Some(new)) = (old, &file) {
+                        if old.modified == new.modified && old.size == new.size {
+                            continue;
+                        }
+                    }
+                    let before = scan.files.len();
+                    scan.files.retain(|row| !row.path.starts_with(&path));
+                    changed |= before != scan.files.len() || file.is_some();
+                    scan.files.extend(file);
+                }
+                if changed {
+                    sort_replay_files(&mut scan.files);
+                    publish_replay_change();
+                }
+            }
+        }
+    }
+    replay_revision()
 }
 
 fn stable_score_replays(root: &Path, since_ms: i64) -> Vec<ReplayFile> {
@@ -127,88 +210,74 @@ fn stable_score_replays(root: &Path, since_ms: i64) -> Vec<ReplayFile> {
     rows
 }
 
-/// Replay discovery runs on a named background thread so a large osu! folder
-/// cannot block the UI or the API runtime. The UI can poll `scanning` meanwhile.
+/// Discover each root once, independently of the range requested by a view.
 pub fn list_replays_progressive(
     root: &Path,
     from: Option<DateTime<Utc>>,
     to: Option<DateTime<Utc>>,
 ) -> Result<(Vec<ReplayFile>, bool)> {
-    let is_lazer = root.join("files").is_dir()
-        && (root.join("client.realm").is_file() || !root.join("Songs").is_dir());
-    let requested = from.map(|v| v.timestamp_millis()).unwrap_or(i64::MIN);
-    let cache =
-        REPLAY_SCAN_CACHE.get_or_init(|| Arc::new(Mutex::new(std::collections::HashMap::new())));
-    let mut start_scan = None;
-    let (files, scanning) = {
-        let mut rows = cache
-            .lock()
-            .map_err(|_| anyhow::anyhow!("lazer replay cache is unavailable"))?;
-        let entry = rows.entry(root.to_path_buf()).or_default();
-        if !entry.scanning && entry.scanned_from_ms.map_or(true, |old| requested < old) {
-            entry.scanning = true;
-            start_scan = Some(requested);
-        }
-        let files = entry
-            .files
-            .iter()
-            .filter(|f| {
-                from.map_or(true, |v| f.modified >= v) && to.map_or(true, |v| f.modified <= v)
-            })
-            .cloned()
-            .collect();
-        (files, entry.scanning)
-    };
-    let started = start_scan.is_some();
-    if let Some(since_ms) = start_scan {
+    let cache = REPLAY_SCAN_CACHE.get_or_init(Default::default);
+    let mut scans = cache.lock().map_err(|_| anyhow::anyhow!("replay cache is unavailable"))?;
+    let scan = scans.entry(root.to_path_buf()).or_default();
+    if !scan.completed && !scan.scanning {
         let root = root.to_path_buf();
-        let cache = REPLAY_SCAN_CACHE.get().cloned();
-        std::thread::Builder::new()
-            .name(
-                if is_lazer {
-                    "lazer-replay-discovery"
-                } else {
-                    "stable-replay-discovery"
+        let pending = Arc::clone(&scan.pending);
+        std::thread::Builder::new().name("replay-discovery".into()).spawn(move || {
+            let watcher = watch_replays(&root, pending);
+            let is_lazer = root.join("files").is_dir()
+                && (root.join("client.realm").is_file() || !root.join("Songs").is_dir());
+            let mut found = if is_lazer {
+                Vec::new()
+            } else {
+                let early = stable_score_replays(&root, i64::MIN);
+                if !early.is_empty() {
+                    let mut scans = cache.lock().unwrap();
+                    scans.get_mut(&root).unwrap().files = early;
+                    publish_replay_change();
                 }
-                .into(),
-            )
-            .spawn(move || {
-                if !is_lazer {
-                    let early = stable_score_replays(&root, since_ms);
-                    if !early.is_empty() {
-                        if let Some(cache) = REPLAY_SCAN_CACHE.get().cloned() {
-                            if let Ok(mut rows) = cache.lock() {
-                                if let Some(entry) = rows.get_mut(&root) {
-                                    entry.files = early;
-                                }
-                            }
-                        }
+                let mut files = list_replays(&root, None, None).unwrap_or_default();
+                files.extend(scan_replay_directory(&root, &root.join("exports"), 6));
+                files
+            };
+            if is_lazer {
+                let mut last_update = std::time::Instant::now();
+                for file in scan_replay_directory(&root, &root.join("files"), 3) {
+                    found.push(file);
+                    if found.len() == 1 || last_update.elapsed().as_secs() >= 1 {
+                        last_update = std::time::Instant::now();
+                        let mut snapshot = found.clone();
+                        sort_replay_files(&mut snapshot);
+                        let mut scans = cache.lock().unwrap();
+                        scans.get_mut(&root).unwrap().files = snapshot;
+                        publish_replay_change();
                     }
                 }
-                let found = if is_lazer {
-                    scan_lazer_replays(&root, since_ms)
-                } else {
-                    list_replays(&root, DateTime::from_timestamp_millis(since_ms), None)
-                        .unwrap_or_default()
-                };
-                if let Some(cache) = cache {
-                    if let Ok(mut rows) = cache.lock() {
-                        if let Some(entry) = rows.get_mut(&root) {
-                            entry.files = found;
-                            entry.scanned_from_ms = Some(since_ms);
-                            entry.scanning = false;
-                        }
-                    }
+                for dir in ["Replays", "Data/r", "exports"] {
+                    found.extend(scan_replay_directory(&root, &root.join(dir), 6));
                 }
-            })?;
+            }
+            sort_replay_files(&mut found);
+            let mut scans = cache.lock().unwrap();
+            let scan = scans.get_mut(&root).unwrap();
+            scan.files = found;
+            scan.watcher = watcher;
+            scan.completed = true;
+            scan.scanning = false;
+            publish_replay_change();
+        })?;
+        scan.scanning = true;
     }
-    Ok((files, scanning || started))
+    let files = scan.files.iter()
+        .filter(|file| from.map_or(true, |v| file.modified >= v) && to.map_or(true, |v| file.modified <= v))
+        .cloned()
+        .collect();
+    Ok((files, scan.scanning))
 }
 
 pub fn clear_completed_replay_scans() {
     if let Some(cache) = REPLAY_SCAN_CACHE.get() {
-        if let Ok(mut rows) = cache.lock() {
-            rows.retain(|_, entry| entry.scanning);
+        if let Ok(mut scans) = cache.lock() {
+            scans.retain(|_, scan| scan.scanning);
         }
     }
 }
@@ -630,59 +699,9 @@ pub fn list_replays(
             }
         }
     }
-    let lazer_files = root.join("files");
-    for entry in WalkDir::new(lazer_files)
-        .follow_links(false)
-        .max_depth(3)
-        .into_iter()
-        .filter_map(std::result::Result::ok)
-    {
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let name = entry.file_name().to_string_lossy();
-        if name.len() != 64 || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
-            continue;
-        }
-        let meta = match entry.metadata() {
-            Ok(m) => m,
-            Err(_) => continue,
-        };
-        let modified: DateTime<Utc> = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH).into();
-        if from.is_some_and(|v| modified < v) || to.is_some_and(|v| modified > v) {
-            continue;
-        }
-        let mut file = match fs::File::open(entry.path()) {
-            Ok(f) => f,
-            Err(_) => continue,
-        };
-        let mut header = Vec::new();
-        use std::io::Read;
-        if file
-            .by_ref()
-            .take(64 * 1024)
-            .read_to_end(&mut header)
-            .is_err()
-        {
-            continue;
-        }
-        if crate::parser::parse_replay_header(&header).is_ok_and(|h| {
-            h.mode <= 3
-                && ((20_070_101..=20_991_231).contains(&h.client_version)
-                    || (30_000_000..=30_000_999).contains(&h.client_version))
-                && h.beatmap_hash.len() == 32
-                && h.beatmap_hash.bytes().all(|b| b.is_ascii_hexdigit())
-        }) {
-            let path = entry.path().to_path_buf();
-            if seen.insert(path.clone()) {
-                out.push(ReplayFile {
-                    path,
-                    modified,
-                    size: meta.len(),
-                });
-            }
-        }
-    }
+    out.extend(scan_replay_directory(root, &root.join("files"), 3).filter(|file| {
+        from.map_or(true, |v| file.modified >= v) && to.map_or(true, |v| file.modified <= v)
+    }));
     out.sort_by(|a, b| b.modified.cmp(&a.modified));
     Ok(out)
 }
@@ -853,4 +872,56 @@ pub fn find_indexed_stable_beatmap(root: &Path, wanted: &str) -> Option<BeatmapF
 
 pub fn stable_songs(root: &Path) -> PathBuf {
     root.join("Songs")
+}
+
+#[cfg(test)]
+mod replay_discovery_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn completed_scan_picks_up_new_and_removed_replays_without_range_change() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("replay-discovery-{}", uuid::Uuid::new_v4()));
+        let folder = root.join("Replays");
+        fs::create_dir_all(&folder)?;
+        let result = (|| -> Result<()> {
+            let since = Utc::now() - chrono::Duration::days(1);
+            let before = replay_revision();
+            let (_, scanning) = list_replays_progressive(&root, Some(since), None)?;
+            assert!(scanning);
+            wait_for(|| !list_replays_progressive(&root, Some(since), None).unwrap().1);
+            assert!(replay_revision() > before);
+            assert!(!list_replays_progressive(&root, None, None)?.1);
+
+            let file = folder.join("new.osr");
+            let before = replay_revision();
+            fs::write(&file, b"synthetic replay")?;
+            wait_for(|| {
+                refresh_changed_replays();
+                list_replays_progressive(&root, Some(since), None).unwrap().0.iter()
+                    .any(|row| row.path == file)
+            });
+            assert!(replay_revision() > before);
+
+            fs::remove_file(&file)?;
+            wait_for(|| {
+                refresh_changed_replays();
+                list_replays_progressive(&root, Some(since), None).unwrap().0.is_empty()
+            });
+            Ok(())
+        })();
+        if let Some(cache) = REPLAY_SCAN_CACHE.get() {
+            cache.lock().unwrap().remove(&root);
+        }
+        fs::remove_dir_all(&root)?;
+        result
+    }
+
+    fn wait_for(mut condition: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !condition() {
+            assert!(Instant::now() < deadline, "timed out waiting for replay discovery");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 }

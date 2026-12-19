@@ -28,7 +28,7 @@ pub struct Beatmap { pub md5: String, pub title: String, pub artist: String, pub
 pub struct Point { pub x: f64, pub y: f64, #[serde(skip_serializing_if="Option::is_none")] pub time_ms: Option<i64>, #[serde(skip_serializing_if="Option::is_none")] pub radius: Option<f64> }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Trajectory { pub status: String, pub aim_class: String, pub signed_landing_error_radii: Option<f64>, pub signed_landing_error_px: Option<f64>, pub direction_severity: String, pub approach_axis: Option<Point>, pub cross_track_radii: Option<f64>, pub signed_cross_track_screen_y_down_radii: Option<f64>, pub entered_circle: bool, pub lateral_miss: bool, pub miss_category: String, pub closest_approach_radii: Option<f64>, pub landing_method: String, pub landing_time_ms: Option<i64>, pub reason: Option<String> }
+pub struct Trajectory { #[serde(default)] pub incoming: Option<trajectory::Incoming>, pub status: String, pub aim_class: String, pub signed_landing_error_radii: Option<f64>, pub signed_landing_error_px: Option<f64>, pub direction_severity: String, pub approach_axis: Option<Point>, pub cross_track_radii: Option<f64>, pub signed_cross_track_screen_y_down_radii: Option<f64>, pub entered_circle: bool, pub lateral_miss: bool, pub miss_category: String, pub closest_approach_radii: Option<f64>, pub landing_method: String, pub landing_time_ms: Option<i64>, pub reason: Option<String> }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Aim { pub dx: Option<f64>, pub dy: Option<f64>, pub distance_px: Option<f64>, pub distance_radii: Option<f64>, pub stop: Option<Point>, pub exit: Option<Point>, pub target: Point, pub cursor_path: Vec<Point>, pub aim_class: String, pub signed_landing_error_radii: Option<f64>, pub trajectory: Trajectory }
@@ -52,7 +52,7 @@ pub struct TapAimByTiming { pub early: TapAimCounts, pub on_time: TapAimCounts, 
 pub struct TapAimSummary { pub mean_error_radii: Option<f64>, pub matched: usize, pub coverage: f64, pub overshoots: usize, pub undershoots: usize, pub centered: usize, pub side: usize, pub inside_circle: usize, pub mean_offset_x_radii: Option<f64>, pub mean_offset_y_radii: Option<f64>, pub by_timing: TapAimByTiming }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Summary { pub circles: usize, pub clicks: usize, pub matched_circles: usize, pub unmatched_circles: usize, pub matched_non_circle_objects: usize, pub non_circle_matched_types: serde_json::Value, pub unmatched_clicks: usize, pub mean_aim_error_px: Option<f64>, pub mean_aim_error_radii: Option<f64>, pub area_aim_error_radii: Option<f64>, pub mean_along_approach_aim_error_radii: Option<f64>, pub mean_signed_cross_track_screen_y_down_radii: Option<f64>, pub aim_spread_along: Option<f64>, pub aim_spread_side: Option<f64>, pub entered_targets: usize, pub trajectory_samples: usize, pub trajectory_candidates: usize, pub trajectory_coverage: f64, pub ambiguous_trajectories: usize, pub median_signed_landing_error_radii: Option<f64>, pub median_area_scale_factor: Option<f64>, pub overshoots: usize, pub undershoots: usize, pub centered: usize, pub lateral_misses: usize, pub near_misses: usize, pub wide_misses: usize, pub aim_direction_counts: serde_json::Value, pub excluded_non_circle_objects: usize, pub early: usize, pub near_zero: usize, pub late: usize }
+pub struct Summary { #[serde(default)] pub incoming_counts: serde_json::Value, #[serde(default)] pub recommendation_metrics: serde_json::Value, pub circles: usize, pub clicks: usize, pub matched_circles: usize, pub unmatched_circles: usize, pub matched_non_circle_objects: usize, pub non_circle_matched_types: serde_json::Value, pub unmatched_clicks: usize, pub mean_aim_error_px: Option<f64>, pub mean_aim_error_radii: Option<f64>, pub area_aim_error_radii: Option<f64>, pub mean_along_approach_aim_error_radii: Option<f64>, pub mean_signed_cross_track_screen_y_down_radii: Option<f64>, pub aim_spread_along: Option<f64>, pub aim_spread_side: Option<f64>, pub entered_targets: usize, pub trajectory_samples: usize, pub trajectory_candidates: usize, pub trajectory_coverage: f64, pub ambiguous_trajectories: usize, pub median_signed_landing_error_radii: Option<f64>, pub median_area_scale_factor: Option<f64>, pub overshoots: usize, pub undershoots: usize, pub centered: usize, pub lateral_misses: usize, pub near_misses: usize, pub wide_misses: usize, pub aim_direction_counts: serde_json::Value, pub excluded_non_circle_objects: usize, pub early: usize, pub near_zero: usize, pub late: usize }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Analysis { pub summary: Summary, pub events: Vec<Event>, pub warnings: Vec<String>, pub timing_events: Vec<TimingEvent>, pub tap_timing: TapTiming, pub tap_aim: TapAimSummary }
@@ -279,6 +279,11 @@ pub fn analyze(replay: &Replay, beatmap: &Beatmap) -> Result<Analysis> {
     let mut errors_radii = Vec::new();
     let mut signed_landing = Vec::new();
     let mut area_scale_factors = Vec::new();
+    let mut recommendation_scales = Vec::new();
+    let mut recommendation_along = Vec::new();
+    let mut recommendation_over = 0;
+    let mut recommendation_under = 0;
+    let mut incoming_counts = std::collections::BTreeMap::new();
     let mut signed_cross_track = Vec::new();
     let mut entered_targets = 0;
     let mut overshoots = 0;
@@ -326,6 +331,18 @@ pub fn analyze(replay: &Replay, beatmap: &Beatmap) -> Result<Analysis> {
         let entered_circle = closest_path_px <= radius + 1e-6;
         let lateral_miss = !entered_circle && cross_px > radius * 0.25 && distance_px >= radius * 0.8;
         let aim_class = if signed_px > radius * 0.2 { "overshoot" } else if signed_px < -radius * 0.2 { "undershoot" } else { "centered" };
+        let incoming = trajectory::incoming(
+            &replay.frames[approach_start..=landing_index], landing.landing.time_ms,
+            [landing.landing.x, landing.landing.y], [target_pos.x, target_pos.y], radius,
+        );
+        let incoming_kind = incoming.as_ref().map_or(trajectory::IncomingKind::Uncertain, |fit| fit.kind);
+        *incoming_counts.entry(incoming_kind).or_insert(0usize) += 1;
+        let use_for_recommendation = incoming_kind != trajectory::IncomingKind::Persistent;
+        if use_for_recommendation {
+            recommendation_along.push(signed_radii);
+            recommendation_over += usize::from(aim_class == "overshoot");
+            recommendation_under += usize::from(aim_class == "undershoot");
+        }
         if aim_class != "centered" && cross_px <= radius * 0.9 {
             let start_frame = replay.frames[approach.start_index];
             let travel_px = (target_pos.x - start_frame.x) * axis.x + (target_pos.y - start_frame.y) * axis.y;
@@ -333,6 +350,7 @@ pub fn analyze(replay: &Replay, beatmap: &Beatmap) -> Result<Analysis> {
                 let factor = 1.0 + signed_px / travel_px;
                 if factor.is_finite() && (0.5..=1.5).contains(&factor) {
                     area_scale_factors.push(factor);
+                    if use_for_recommendation { recommendation_scales.push(factor); }
                 }
             }
         }
@@ -355,7 +373,7 @@ pub fn analyze(replay: &Replay, beatmap: &Beatmap) -> Result<Analysis> {
             dx:Some(dx),dy:Some(dy),distance_px:Some(distance_px),distance_radii:Some(distance_radii),
             stop:Some(Point{x:landing.landing.x,y:landing.landing.y,time_ms:Some(landing.landing.time_ms.round() as i64),radius:None}),
             exit:Some(Point{x:landing.exit.x,y:landing.exit.y,time_ms:None,radius:None}),target:target_json,cursor_path,
-            aim_class:aim_class.into(),signed_landing_error_radii:Some(signed_radii),trajectory:Trajectory{
+            aim_class:aim_class.into(),signed_landing_error_radii:Some(signed_radii),trajectory:Trajectory{incoming,
                 status:"measured".into(),aim_class:aim_class.into(),signed_landing_error_radii:Some(signed_radii),signed_landing_error_px:Some(signed_px),direction_severity:direction_severity.into(),
                 approach_axis:Some(Point{x:axis.x,y:axis.y,time_ms:None,radius:None}),cross_track_radii:Some(cross_px/radius),signed_cross_track_screen_y_down_radii:Some(cross_signed),
                 entered_circle,lateral_miss,miss_category:miss_category.into(),closest_approach_radii:Some(closest_path_px/radius),landing_method:landing.landing.method.into(),landing_time_ms:Some(landing.landing.time_ms.round() as i64),reason:None
@@ -373,7 +391,16 @@ pub fn analyze(replay: &Replay, beatmap: &Beatmap) -> Result<Analysis> {
     let excluded_non_circle_objects = beatmap.hit_objects.iter().filter(|o|o.kind!="circle").count();
     if excluded_non_circle_objects>0 { warnings.push("Slider, spinner, and hold objects do not receive circle trajectory analysis.".into()); }
     let non_circle_types = serde_json::json!({"slider":beatmap.hit_objects.iter().filter(|o|o.kind=="slider").count(),"spinner":beatmap.hit_objects.iter().filter(|o|o.kind=="spinner").count(),"hold":beatmap.hit_objects.iter().filter(|o|o.kind=="hold").count()});
-    let summary = Summary {circles:circles.len(),clicks:replay.clicks.len(),matched_circles:matched_circles.len(),unmatched_circles:circles.len().saturating_sub(matched_circles.len()),matched_non_circle_objects,
+    let summary = Summary {
+        incoming_counts:serde_json::json!(incoming_counts),
+        recommendation_metrics:serde_json::json!({
+            "samples":recommendation_along.len(),
+            "coverage":if events.is_empty(){0.0}else{recommendation_along.len() as f64 / events.len() as f64},
+            "overshoots":recommendation_over, "undershoots":recommendation_under,
+            "medianSignedLandingErrorRadii":median(&recommendation_along),
+            "medianAreaScaleFactor":median(&recommendation_scales),
+        }),
+        circles:circles.len(),clicks:replay.clicks.len(),matched_circles:matched_circles.len(),unmatched_circles:circles.len().saturating_sub(matched_circles.len()),matched_non_circle_objects,
         non_circle_matched_types:non_circle_types,unmatched_clicks:replay.clicks.len().saturating_sub(matched_circles.len()+matched_non_circle_objects),
         mean_aim_error_px:mean(&errors_px),mean_aim_error_radii:mean(&errors_radii),area_aim_error_radii:mean(&abs_signed),mean_along_approach_aim_error_radii:mean(&abs_signed),mean_signed_cross_track_screen_y_down_radii:mean(&signed_cross_track),
         aim_spread_along:spread(&signed_landing),aim_spread_side:spread(&signed_cross_track),entered_targets,trajectory_samples:measured,trajectory_candidates:events.len(),trajectory_coverage,ambiguous_trajectories:events.len().saturating_sub(measured),median_signed_landing_error_radii:median(&signed_landing),median_area_scale_factor:median(&area_scale_factors),
@@ -384,7 +411,7 @@ pub fn analyze(replay: &Replay, beatmap: &Beatmap) -> Result<Analysis> {
 
 fn uncertain_aim(target: Point, stop: Option<Point>, exit: Option<Point>, reason: &str) -> Aim {
     Aim {dx:None,dy:None,distance_px:None,distance_radii:None,stop,exit,target,cursor_path:Vec::new(),aim_class:"uncertain".into(),signed_landing_error_radii:None,
-        trajectory:Trajectory {status:"ambiguous".into(),aim_class:"uncertain".into(),signed_landing_error_radii:None,signed_landing_error_px:None,direction_severity:"normal".into(),approach_axis:None,cross_track_radii:None,signed_cross_track_screen_y_down_radii:None,entered_circle:false,lateral_miss:false,miss_category:"ambiguous".into(),closest_approach_radii:None,landing_method:String::new(),landing_time_ms:None,reason:Some(reason.into())}}
+        trajectory:Trajectory {incoming:None,status:"ambiguous".into(),aim_class:"uncertain".into(),signed_landing_error_radii:None,signed_landing_error_px:None,direction_severity:"normal".into(),approach_axis:None,cross_track_radii:None,signed_cross_track_screen_y_down_radii:None,entered_circle:false,lateral_miss:false,miss_category:"ambiguous".into(),closest_approach_radii:None,landing_method:String::new(),landing_time_ms:None,reason:Some(reason.into())}}
 }
 
 #[cfg(test)]

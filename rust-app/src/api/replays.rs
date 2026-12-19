@@ -19,38 +19,56 @@ fn both() -> String {
     "both".to_owned()
 }
 
+pub(super) fn folder_status(root: &Path, name: &str) -> Value {
+    let present = root.is_dir();
+    let subdirs = |names: &[&str]| {
+        names.iter().filter_map(|name| {
+            let path = root.join(name);
+            (present && path.is_dir()).then_some(path)
+        }).collect::<Vec<_>>()
+    };
+    let replay_dirs = if name == "stable" {
+        subdirs(&["Replays", "Data/r"])
+    } else {
+        subdirs(&["Data/r", "Replays", "exports"])
+    };
+    let beatmap_dirs = subdirs(&["Songs"]);
+    let storage_dirs = if name == "lazer" { subdirs(&["files"]) } else { vec![] };
+    let can_find_beatmaps = !beatmap_dirs.is_empty() || !storage_dirs.is_empty();
+    let can_find_replays = !replay_dirs.is_empty() || !storage_dirs.is_empty();
+    json!({
+        "present": present,
+        "root": root,
+        "replayDirs": replay_dirs,
+        "beatmapDirs": beatmap_dirs,
+        "storageDirs": storage_dirs,
+        "canFindReplays": can_find_replays,
+        "canFindBeatmaps": can_find_beatmaps,
+        "usable": can_find_replays || can_find_beatmaps
+    })
+}
+
 pub async fn status(State(state): State<Arc<AppState>>) -> Json<Value> {
     let roots = state.detected_roots.read().await.clone();
-    let client = |root: Option<std::path::PathBuf>, name: &str| {
-        let root = root.unwrap_or_default();
-        let candidates: Vec<_> = if name == "stable" {
-            vec![root.join("Replays"), root.join("Data/r")]
-        } else {
-            vec![
-                root.join("Data/r"),
-                root.join("Replays"),
-                root.join("exports"),
-            ]
-        };
-        let replay_dirs: Vec<_> = candidates.into_iter().filter(|p| p.is_dir()).collect();
-        let songs = root.join("Songs");
-        let storage = if name == "lazer" {
-            vec![root.join("files")]
-        } else {
-            vec![]
-        };
-        let storage: Vec<_> = storage.into_iter().filter(|p| p.is_dir()).collect();
-        let can_find_beatmaps = songs.is_dir() || !storage.is_empty();
-        json!({"present":root.is_dir(),"root":root,"replayDirs":replay_dirs,"beatmapDirs":if songs.is_dir(){vec![songs]}else{vec![]},"storageDirs":storage,"canFindReplays":!replay_dirs.is_empty() || !storage.is_empty(),"canFindBeatmaps":can_find_beatmaps})
-    };
     Json(
-        json!({"clients":{"stable":client(roots.stable,"stable"),"lazer":client(roots.lazer,"lazer")}}),
+        json!({"clients":{
+            "stable":folder_status(roots.stable.as_deref().unwrap_or(Path::new("")),"stable"),
+            "lazer":folder_status(roots.lazer.as_deref().unwrap_or(Path::new("")),"lazer")
+        }}),
     )
 }
 
 pub async fn rescan(State(state): State<Arc<AppState>>) -> Json<Value> {
+    state.refresh_roots().await;
     library::clear_completed_replay_scans();
     status(State(state)).await
+}
+
+pub async fn revision() -> Json<Value> {
+    let revision = tokio::task::spawn_blocking(library::refresh_changed_replays)
+        .await
+        .unwrap_or_else(|_| library::replay_revision());
+    Json(json!({"revision":revision}))
 }
 
 pub async fn replays(
@@ -88,6 +106,7 @@ fn read_identity(file: &library::ReplayFile) -> Option<parser::ReplayHeader> {
 }
 
 fn list_rows(roots: library::InstallRoots, query: ReplayQuery) -> Json<Value> {
+    let revision = library::replay_revision();
     let since = (query.since > 0)
         .then(|| DateTime::<Utc>::from_timestamp_millis(query.since))
         .flatten();
@@ -148,5 +167,5 @@ fn list_rows(roots: library::InstallRoots, query: ReplayQuery) -> Json<Value> {
         }
     }
     rows.sort_by(|a, b| b["modifiedAt"].as_str().cmp(&a["modifiedAt"].as_str()));
-    Json(json!({"replays":rows,"scanning":scanning}))
+    Json(json!({"replays":rows,"scanning":scanning,"revision":revision}))
 }
